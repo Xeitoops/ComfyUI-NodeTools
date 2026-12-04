@@ -20,3 +20,7 @@ desktop.ini
 *.orig
 *.rej
 *~
+
+# Old local snapshot folders kept for reference only — never meant to be
+# published (contains stale pre-refactor code, not secrets).
+_backup_nodetools*/

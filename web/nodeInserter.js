@@ -3,7 +3,7 @@
 import { app } from "../../scripts/app.js";
 
 const EXT_NAME = "ComfyUI.NodeInserter";
-const VERSION = "1.0.2";
+const VERSION = "1.2.8";
 const LOG = "[NodeInserter]";
 
 
@@ -61,6 +61,7 @@ function eachLink(graph, fn) {
 }
 
 function toast(severity, summary, detail, life = 6000) {
+  if (dryRunDepth > 0) return;
   try {
     const t = app.extensionManager?.toast;
     if (t?.add) {
@@ -114,6 +115,7 @@ function changeTracker() {
 }
 
 function beginChange() {
+  if (dryRunDepth > 0) return;
   changeDepth++;
   if (changeDepth > 1) return;
 
@@ -138,6 +140,7 @@ function beginChange() {
 }
 
 function endChange() {
+  if (dryRunDepth > 0) return;
   if (changeDepth === 0) return;
   changeDepth--;
   if (changeDepth > 0) return;
@@ -187,6 +190,7 @@ function endChange() {
 
 
 function commitUndo() {
+  if (dryRunDepth > 0) return false;
   const t = changeTracker();
   if (t?.captureCanvasState) {
 
@@ -280,6 +284,63 @@ function slotPos(node, index, isInput) {
   return isInput ? [node.pos[0], node.pos[1] + h * 0.5] : [node.pos[0] + w, node.pos[1] + h * 0.5];
 }
 
+// 2026-12-03 新增：量一个节点身上"连续数字命名"槡位（如 input1/input2/input3）相邻两个的
+// 真实像素间距。只挑数字编号的槡位，跳开 select/sel_mode 这类没连线时会折叠挤在同一行、
+// 量出来会是0的特殊槡位。从后往前扫，第一个量到的非零间距就是答案——同一个节点内这个值
+// 处处一致（真机验证过），不用求平均。量不出来（数字编号槡位少于2个）返回 null。
+function measureNumberedSlotGap(node, isInput) {
+  const slots = (isInput ? node?.inputs : node?.outputs) ?? [];
+  const numbered = [];
+  slots.forEach((s, idx) => {
+    const m = /^(.*?)(\d+)$/.exec(String(s?.name ?? ""));
+    if (m) numbered.push({ idx, num: Number(m[2]) });
+  });
+  for (let i = numbered.length - 1; i > 0; i--) {
+    const b = numbered[i];
+    const a = numbered[i - 1];
+    if (b.num !== a.num + 1) continue;
+    const pa = slotPos(node, a.idx, isInput);
+    const pb = slotPos(node, b.idx, isInput);
+    if (!pa || !pb) continue;
+    const gap = pb[1] - pa[1];
+    if (gap > 0) return gap;
+  }
+  return null;
+}
+
+// 预览空跑时，新节点槡位数量跟不上要连的线（切换类节点天生如此），要连的槡位序号会
+// 超出节点"此刻真实"的槡位数组长度。这种情况下，不能直接用 slotPos（它对不存在的槡位
+// 会退化到节点左上角，画出来的线全挤在一起）。这里改成：先量出真实的行高——优先在节点
+// 自己身上量（如果它已有≥2个数字编号槡位），量不出来就换 refNode（比如替换场景里的旧
+// 节点）身上量——再从节点"此刻最后一个真实槡位"的位置，按这个行高一行行往下推算。
+// 序号在真实槡位数组范围内的，原样用 slotPos，一个像素都不改——对普通节点零影响。
+// 2026-12-03 真机验证过一个坑：基准点不能直接用"数组字面最后一项"——新节点刚创建时
+// 最后一项常常是 select/sel_mode 这类没连线会和前一行折叠共享Y坐标的特殊槡位，拿它当
+// 基准会少算一整行（实测：sel_mode 和 select 共享 Y=794，之后第一个新长出的 input2
+// 真实 Y 是834，如果拿 sel_mode(794) 当基准+1行只会算出814，差了一行）。改成找"最后
+// 一个数字编号槡位"（input1，真实 Y=814）当基准，用"这是数组末尾新长出来的第几个"当
+// 步数——因为新槡位永远严格追加在数组最末尾，这个步数和真实的行数增量完全对应，不受
+// 中间夹着的特殊槡位影响。
+// 2026-12-03 晚，主人指出：继续在这里较劲"怎么精确预测节点未来会长成什么样"（折叠行、
+// 节点边缘留白……）是个无底洞，真实渲染细节猜不完、猜一个漏一个。改变思路：不再追求
+// "位置算准"，只要保证"重合时人能看出这是两个点"——真正的防重合交给画线时的碰撞检测
+// 和错开逻辑（见 resolveCollidingEndpoints），这个函数只负责给出一个合理的、不纠结
+// 每种特殊布局的基础估算位置。
+function estimateSlotPos(node, index, isInput, refNode) {
+  const slots = (isInput ? node?.inputs : node?.outputs) ?? [];
+  if (index < slots.length) return slotPos(node, index, isInput);
+  if (!slots.length) return slotPos(node, index, isInput);
+  const gap = measureNumberedSlotGap(node, isInput) ?? (refNode ? measureNumberedSlotGap(refNode, isInput) : null);
+  if (gap == null) return slotPos(node, index, isInput);
+  const numberedIdx = [];
+  slots.forEach((s, idx) => {
+    if (/^(.*?)(\d+)$/.test(String(s?.name ?? ""))) numberedIdx.push(idx);
+  });
+  const anchorIdx = numberedIdx.length ? numberedIdx[numberedIdx.length - 1] : slots.length - 1;
+  const anchorPos = slotPos(node, anchorIdx, isInput);
+  const growthStep = index - slots.length + 1; // 这是追加在数组末尾的第几个新槡位
+  return [anchorPos[0], anchorPos[1] + gap * growthStep];
+}
 
 function rerouteChain(graph, link) {
   const out = [];
@@ -794,6 +855,7 @@ function aroundNodes(node, graph) {
 
 
 function publishReport(kind, headline, sections) {
+  if (dryRunDepth > 0) return false;
   const text = trBlock([
     `ComfyUI-NodeInserter v${VERSION} — ${tr(kind)}`,
     ...(headline ? [headline] : []),
@@ -1164,7 +1226,7 @@ function insertNodeIntoLink(node, link, opts = {}) {
     });
 
 
-    if (extraInfo?.ask?.length && !opts.silent) {
+    if (extraInfo?.ask?.length && !opts.silent && dryRunDepth === 0) {
       const waiting = extraInfo.ask;
       setTimeout(() => askConnectExtras(node, waiting), 80);
     }
@@ -2445,20 +2507,8 @@ function separateNodes(nodes) {
 
 
 
-let highlighted = null;
-
 function setLinkHighlight(link) {
-  const cnv = app.canvas;
-  if (!cnv) return;
-  const id = link ? link.id : null;
-  if (highlighted === id) return;
-  highlighted = id;
-  try {
-    cnv.highlighted_links = id === null ? {} : { [id]: true };
-    cnv.setDirty?.(true, true);
-  } catch (err) {
-    /* ignore */
-  }
+  setProbeMark(link);
 }
 
 
@@ -2523,6 +2573,22 @@ const CSS = `
   font-size: 10px;
   line-height: 14px;
 }
+#nri-armed-bar .nri-arm-chk {
+  pointer-events: auto;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  margin-left: 4px;
+  border-radius: 6px;
+  border: 1px solid rgba(140,140,140,0.4);
+  font-size: 11.5px;
+  white-space: nowrap;
+  user-select: none;
+}
+#nri-armed-bar .nri-arm-chk:hover { background: rgba(255,255,255,0.08); }
+#nri-armed-bar .nri-arm-chk input { cursor: pointer; margin: 0; }
 
 
 /* ---------- confirm bar ---------- */
@@ -2624,6 +2690,161 @@ const CSS = `
   line-height: 13px;
   opacity: 0.7;
 }
+
+/* ---------- preview bar ---------- */
+#nri-preview {
+  position: fixed;
+  z-index: 100002;
+  width: 460px;
+  min-width: 320px;
+  min-height: 150px;
+  max-width: 96vw;
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  resize: both;
+  overflow: hidden;
+  border-radius: 10px;
+  border: 1px solid rgba(56,189,248,0.5);
+  background: var(--comfy-menu-bg, #202024);
+  color: var(--input-text, #eaeaea);
+  font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+  font-size: 12.5px;
+  box-shadow: 0 14px 38px rgba(0,0,0,0.5);
+}
+#nri-preview .nri-pv-head,
+#nri-preview .nri-pv-sub,
+#nri-preview .nri-pv-seg,
+#nri-preview .nri-pv-foot { flex: none; }
+#nri-preview .nri-pv-head {
+  padding: 9px 13px 2px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #7dd3fc;
+  cursor: move;
+  user-select: none;
+  position: relative;
+  padding-right: 26px;
+}
+#nri-preview .nri-pv-grip {
+  position: absolute;
+  right: 9px;
+  top: 8px;
+  font-size: 12px;
+  line-height: 1;
+  opacity: 0.45;
+  letter-spacing: -1px;
+}
+#nri-preview .nri-pv-seg {
+  display: flex;
+  gap: 0;
+  margin: 0 13px 8px;
+  border: 1px solid rgba(140,140,140,0.34);
+  border-radius: 6px;
+  overflow: hidden;
+}
+#nri-preview .nri-pv-seg button {
+  flex: 1;
+  padding: 4px 6px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  opacity: 0.62;
+}
+#nri-preview .nri-pv-seg button + button { border-left: 1px solid rgba(140,140,140,0.28); }
+#nri-preview .nri-pv-seg button.on {
+  background: rgba(56,189,248,0.18);
+  color: #bae6fd;
+  opacity: 1;
+  font-weight: 600;
+}
+#nri-preview .nri-pv-sub {
+  padding: 0 13px 8px;
+  font-size: 11px;
+  opacity: 0.65;
+}
+#nri-preview .nri-pv-list {
+  flex: 1 1 auto;
+  min-height: 40px;
+  max-height: none;
+  overflow-y: auto;
+  padding: 4px 13px 8px;
+  border-top: 1px solid rgba(140,140,140,0.16);
+}
+#nri-preview .nri-pv-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 2px 0;
+  font-size: 11.5px;
+}
+#nri-preview .nri-pv-tag {
+  flex: none;
+  width: 14px;
+  text-align: center;
+  border-radius: 3px;
+  font-weight: 700;
+}
+#nri-preview .nri-pv-tag.add { color: #7cfc9a; background: rgba(124,252,154,0.14); }
+#nri-preview .nri-pv-tag.del { color: #ff6b6b; background: rgba(255,107,107,0.14); }
+#nri-preview .nri-pv-ty {
+  flex: none;
+  min-width: 74px;
+  opacity: 0.72;
+  font-size: 10.5px;
+}
+#nri-preview .nri-pv-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#nri-preview .nri-pv-more { font-size: 10.5px; opacity: 0.5; padding-top: 3px; }
+#nri-preview .nri-pv-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 13px;
+  border-top: 1px solid rgba(140,140,140,0.22);
+}
+#nri-preview .nri-pv-chk {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  opacity: 0.75;
+  cursor: pointer;
+}
+#nri-preview .nri-pv-sp { flex: 1; }
+#nri-preview .nri-btn {
+  padding: 5px 11px;
+  border-radius: 6px;
+  border: 1px solid rgba(140,140,140,0.4);
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+#nri-preview .nri-btn:hover { background: rgba(255,255,255,0.08); }
+#nri-preview .nri-btn.pri {
+  border-color: transparent;
+  background: #22c55e;
+  color: #06240f;
+  font-weight: 600;
+}
+#nri-preview .nri-btn.pri:hover { background: #34d86c; }
+#nri-preview .nri-key {
+  display: inline-block;
+  padding: 0 3px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  font-size: 9.5px;
+  line-height: 13px;
+  opacity: 0.65;
+}
 `;
 
 function ensureStyle() {
@@ -2663,8 +2884,18 @@ function showArmedBar(nodes) {
         ${tr(many ? "串联插入：" : "插入：")}${escapeHtml(names)}${many ? tr("　·　兄弟线会整组一起串") : ""}　·　${tr("取消：")}<span class="nri-key">Esc</span> / ${tr("右键 / 点空白")}
       </div>
     </div>
+    <label class="nri-arm-chk" title="${L("点线前先决定用不用预览", "Choose preview before clicking a link")}">
+      <input type="checkbox" id="nri-arm-preview" ${previewSettingOn() ? "checked" : ""}> ${L("开启预览", "Preview")}
+    </label>
   `;
   document.body.appendChild(bar);
+  bar.querySelector("#nri-arm-preview")?.addEventListener("change", (e) => {
+    setPreviewSetting(!!e.target.checked);
+    e.stopPropagation();
+  });
+  bar.querySelector("#nri-arm-preview")?.addEventListener("pointerdown", (e) => {
+    e.stopPropagation();
+  });
 }
 
 function disarm() {
@@ -2769,8 +3000,34 @@ function arm(nodes) {
     const targets = armed?.nodes ?? [];
     disarm();
     if (!targets.length) return;
+    runInsert(targets, link, g);
 
-    if (targets.length === 1) {
+  };
+
+  const onKey = (e) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      disarm();
+    }
+  };
+
+  window.addEventListener("pointerdown", onDown, true);
+  window.addEventListener("pointermove", onMove, true);
+  window.addEventListener("keydown", onKey, true);
+  try {
+    el.style.cursor = "crosshair";
+  } catch (err) {
+    /* ignore */
+  }
+
+  armed = { nodes: list, el, onDown, onMove, onKey };
+  showArmedBar(list);
+}
+
+
+function applyInsert(targets, link, g) {
+  if (targets.length === 1) {
       insertNodeIntoLink(targets[0], link, { gx: g.x, gy: g.y });
       return;
     }
@@ -2869,7 +3126,7 @@ function arm(nodes) {
       failedAt ? 9000 : 6000
     );
 
-    if (plan.items.length) {
+    if (plan.items.length && dryRunDepth === 0) {
       const avoid = placed.map((n) => `「${nodeName(n)}」`).join(" → ");
       setTimeout(
         () =>
@@ -2887,37 +3144,758 @@ function arm(nodes) {
       pending: plan.items.length,
       skipped: plan.skipped.length,
       failedAt: failedAt ? nodeName(failedAt) : null,
+    });}
+
+const PREVIEW_SETTING = "NodeTools.PreviewBeforeApply";
+const PLACEMENT_SETTING = "NodeTools.PreviewPlacement";
+const PREVIEW_BAR_ID = "nri-preview";
+
+let dryRunDepth = 0;
+let previewGhost = null;
+// 预览期间「要断开」的真线 id。画图时让渲染器暂时看不见这几条（见 withHiddenPreviewLinks），
+// 不改任何节点 / 连线对象，也不写颜色。
+let previewHiddenIds = null;
+let previewKeys = null;
+let previewBarRect = null;
+
+function L(zh, en) {
+  return menuLang() === "zh" ? zh : en;
+}
+
+function previewSettingOn() {
+  try {
+    const v = app.ui?.settings?.getSettingValue?.(PREVIEW_SETTING);
+    return v !== false;
+  } catch (err) {
+    return true;
+  }
+}
+
+function setPreviewSetting(on) {
+  try {
+    app.ui?.settings?.setSettingValue?.(PREVIEW_SETTING, !!on);
+  } catch (err) {
+    /* ignore */
+  }
+  try {
+    app.ui?.settings?.setSettingValue?.("NodeTools.PreviewBeforeApply", !!on);
+  } catch (err) {
+    /* ignore */
+  }
+}
+
+function addPreviewSetting() {
+  try {
+    const s = app.ui?.settings;
+    if (!s?.addSetting) return;
+    s.addSetting({
+      id: PREVIEW_SETTING,
+      category: ["NodeTools", "预览", "插入前先预览连线"],
+      name: "插入 / 替换前先预览连线",
+      type: "boolean",
+      defaultValue: true,
+      tooltip: "点完插入/替换先只显示连线变化（半透明），点「确定」才真正改图。",
     });
+  } catch (err) {
+    /* ignore */
+  }
+}
+
+function plainSlot(slot, forOutput) {
+  const out = {};
+  for (const k of Object.keys(slot ?? {})) out[k] = slot[k];
+  out.name = slot?.name;
+  out.type = slot?.type;
+  out.dir = slot?.dir;
+  out.shape = slot?.shape;
+  if (forOutput) out.links = Array.isArray(slot?.links) ? slot.links.slice() : [];
+  else out.link = slot?.link ?? null;
+  return out;
+}
+
+function plainNode(real, graph) {
+  const n = {
+    id: real.id,
+    type: real.type,
+    title: real.title,
+    pos: [real.pos[0], real.pos[1]],
+    size: real.size ? [real.size[0], real.size[1]] : [200, 100],
+    mode: real.mode ?? 0,
+    selected: false,
+    flags: {},
+    graph,
+    inputs: (real.inputs ?? []).map((x) => plainSlot(x, false)),
+    outputs: (real.outputs ?? []).map((x) => plainSlot(x, true)),
   };
+  n.getSlotPosition = function (i, isInput) {
+    const idx = Number(i) || 0;
+    const y = this.pos[1] + 30 + idx * 20;
+    return isInput ? [this.pos[0], y] : [this.pos[0] + this.size[0], y];
+  };
+  n.getInputPos = function (i) {
+    return this.getSlotPosition(i, true);
+  };
+  n.getOutputPos = function (i) {
+    return this.getSlotPosition(i, false);
+  };
+  n.computeSize = function () {
+    return [this.size[0], this.size[1]];
+  };
+  n.setSize = function (s2) {
+    if (Array.isArray(s2)) this.size = [s2[0], s2[1]];
+  };
+  n.setDirtyCanvas = function () {};
+  n.findInputSlot = function (name) {
+    return (this.inputs ?? []).findIndex((x) => x.name === name);
+  };
+  n.findOutputSlot = function (name) {
+    return (this.outputs ?? []).findIndex((x) => x.name === name);
+  };
+  n.connect = function (slot, target, targetSlot) {
+    const out = this.outputs?.[slot];
+    const inp = target?.inputs?.[targetSlot];
+    if (!out || !inp || !target) return null;
+    if (inp.link !== null && inp.link !== undefined) target.disconnectInput(targetSlot);
+    const id = ++graph.state.lastLinkId;
+    const link = {
+      id,
+      origin_id: this.id,
+      origin_slot: slot,
+      target_id: target.id,
+      target_slot: targetSlot,
+      type: inp.type || out.type,
+      parentId: null,
+    };
+    graph.links.set(id, link);
+    out.links = Array.isArray(out.links) ? out.links : [];
+    out.links.push(id);
+    inp.link = id;
+    return link;
+  };
+  n.disconnectInput = function (slot) {
+    const inp = this.inputs?.[slot];
+    if (!inp || inp.link === null || inp.link === undefined) return;
+    const id = inp.link;
+    const link = graph.links.get(id);
+    inp.link = null;
+    if (!link) return;
+    const src = graph.getNodeById(link.origin_id);
+    const out = src?.outputs?.[link.origin_slot];
+    if (out && Array.isArray(out.links)) out.links = out.links.filter((x) => x !== id);
+    graph.links.delete(id);
+  };
+  n.disconnectOutput = function (slot) {
+    const out = this.outputs?.[slot];
+    if (!out) return;
+    for (const id of [...(out.links ?? [])]) {
+      const link = graph.links.get(id);
+      if (!link) continue;
+      const t = graph.getNodeById(link.target_id);
+      if (t?.inputs?.[link.target_slot]) t.inputs[link.target_slot].link = null;
+      graph.links.delete(id);
+    }
+    out.links = [];
+  };
+  return n;
+}
+
+function buildShadowGraph(real) {
+  if (!real || !real.links || !Array.isArray(real._nodes)) return null;
+  const graph = {
+    id: "nri-preview-" + Math.random().toString(36).slice(2, 10),
+    state: { lastLinkId: real.state?.lastLinkId ?? real.last_link_id ?? 0 },
+    links: new Map(),
+    reroutes: real.reroutes,
+    _nodes: [],
+    _nodesById: new Map(),
+    config: real.config ?? {},
+  };
+  graph.rootGraph = graph;
+  for (const n of real._nodes) {
+    if (!n) continue;
+    const c = plainNode(n, graph);
+    graph._nodes.push(c);
+    graph._nodesById.set(c.id, c);
+  }
+  eachLink(real, (l, key) => {
+    if (!l) return;
+    const id = key === undefined || key === null ? l.id : key;
+    if (id === undefined || id === null) return;
+    graph.links.set(id, {
+      id: l.id,
+      origin_id: l.origin_id,
+      origin_slot: l.origin_slot,
+      target_id: l.target_id,
+      target_slot: l.target_slot,
+      type: l.type,
+      parentId: l.parentId ?? null,
+    });
+  });
+  graph.getNodeById = function (id) {
+    return id === null || id === undefined ? null : this._nodesById.get(id) ?? null;
+  };
+  graph.getLink = function (id) {
+    return id === null || id === undefined ? null : this.links.get(id) ?? null;
+  };
+  graph.getNodeOnPos = function (x, y) {
+    for (const n of this._nodes) {
+      if (x >= n.pos[0] && x <= n.pos[0] + n.size[0] && y >= n.pos[1] && y <= n.pos[1] + n.size[1]) return n;
+    }
+    return null;
+  };
+  graph.removeLink = function (id) {
+    const link = this.links.get(id);
+    if (!link) return;
+    this.links.delete(id);
+    const t = this.getNodeById(link.target_id);
+    const inp = t?.inputs?.[link.target_slot];
+    if (inp && inp.link === id) inp.link = null;
+    const s2 = this.getNodeById(link.origin_id);
+    const out = s2?.outputs?.[link.origin_slot];
+    if (out && Array.isArray(out.links)) out.links = out.links.filter((x) => x !== id);
+  };
+  graph.setDirtyCanvas = function () {};
+  graph.beforeChange = function () {};
+  graph.afterChange = function () {};
+  return graph;
+}
+
+function swapGraphPointer(shadow) {
+  const prev = { canvasGraph: app.canvas?.graph ?? null, canvasOk: false };
+  try {
+    Object.defineProperty(app, "graph", { value: shadow, configurable: true, writable: true });
+  } catch (err) {
+    return null;
+  }
+  try {
+    if (app.canvas) {
+      app.canvas.graph = shadow;
+      prev.canvasOk = true;
+    }
+  } catch (err) {
+    /* ignore */
+  }
+  return prev;
+}
+
+function swapGraphPointerBack(prev) {
+  if (!prev) return;
+  try {
+    delete app.graph;
+  } catch (err) {
+    /* ignore */
+  }
+  try {
+    if (app.canvas && prev.canvasOk) app.canvas.graph = prev.canvasGraph;
+  } catch (err) {
+    /* ignore */
+  }
+}
+
+function linkMapOf(graph) {
+  const out = new Map();
+  eachLink(graph, (l) => {
+    if (l && l.id !== null && l.id !== undefined) out.set(l.id, l);
+  });
+  return out;
+}
+
+function ghostOfLink(link) {
+  return {
+    id: link.id,
+    origin: link.origin_id,
+    originSlot: link.origin_slot,
+    target: link.target_id,
+    targetSlot: link.target_slot,
+    type: String(link.type ?? "*"),
+  };
+}
+
+function dryRunWithGraph(fn) {
+  const real = app.graph;
+  const shadow = buildShadowGraph(real);
+  if (!shadow) return null;
+  const before = linkMapOf(shadow);
+  const prev = swapGraphPointer(shadow);
+  if (!prev) return null;
+  dryRunDepth++;
+  let ok = false;
+  try {
+    fn(shadow);
+    ok = true;
+  } catch (err) {
+    console.warn(LOG, "预览：试跑出错，这次直接执行", err);
+  } finally {
+    dryRunDepth--;
+    swapGraphPointerBack(prev);
+  }
+  if (!ok) return null;
+
+  const after = linkMapOf(shadow);
+  const add = [];
+  const del = [];
+  for (const [id, l] of after) if (!before.has(id)) add.push(ghostOfLink(l));
+  for (const [id, l] of before) if (!after.has(id)) del.push(ghostOfLink(l));
+  return { add, del };
+}
+
+function dryRunInsert(targets, link, g) {
+  return dryRunWithGraph((sh) => {
+    const cTargets = targets.map((n) => sh.getNodeById(n.id)).filter(Boolean);
+    const cLink = getLink(sh, link.id);
+    if (!cLink || cTargets.length !== targets.length) return;
+    applyInsert(cTargets, cLink, g === undefined ? { x: 0, y: 0 } : g);
+  });
+}
+
+function ghostLabel(gh) {
+  const g = app.graph;
+  const a = g?.getNodeById?.(gh.origin);
+  const b = g?.getNodeById?.(gh.target);
+  return `${nodeName(a)} → ${nodeName(b)}`;
+}
+
+function placePreviewBarInitially(bar) {
+  // 用 left/top 锚定左上角：这样 resize 时只有右下角在动，不会从中心往两边扩。
+  const w = bar.offsetWidth || 460;
+  const h = bar.offsetHeight || 200;
+  let left;
+  let top;
+  if (previewBarRect) {
+    left = previewBarRect.left;
+    top = previewBarRect.top;
+  } else {
+    left = Math.max(8, Math.round((window.innerWidth - w) / 2));
+    top = Math.max(8, Math.round(window.innerHeight - h - 34));
+  }
+  bar.style.left = `${left}px`;
+  bar.style.top = `${top}px`;
+  bar.style.bottom = "auto";
+  bar.style.transform = "none";
+  previewBarRect = { left, top };
+}
+
+function makePreviewBarDraggable(bar) {
+  const head = bar.querySelector("#nri-pv-drag");
+  if (!head) return;
+  let dragging = false;
+  let startX = 0;
+  let startY = 0;
+  let baseLeft = 0;
+  let baseTop = 0;
+
+  const onMove = (e) => {
+    if (!dragging) return;
+    const nx = baseLeft + (e.clientX - startX);
+    const ny = baseTop + (e.clientY - startY);
+    bar.style.left = `${Math.max(4, Math.min(window.innerWidth - 80, nx))}px`;
+    bar.style.top = `${Math.max(4, Math.min(window.innerHeight - 60, ny))}px`;
+    bar.style.bottom = "auto";
+    bar.style.transform = "none";
+    e.preventDefault();
+  };
+  const onUp = () => {
+    if (!dragging) return;
+    dragging = false;
+    bar.classList.add("nri-pv-dragged");
+    previewBarRect = {
+      left: parseFloat(bar.style.left) || 0,
+      top: parseFloat(bar.style.top) || 0,
+    };
+    window.removeEventListener("pointermove", onMove, true);
+    window.removeEventListener("pointerup", onUp, true);
+  };
+
+  head.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    if (e.target.closest("button, input")) return;
+    const r = bar.getBoundingClientRect();
+    dragging = true;
+    startX = e.clientX;
+    startY = e.clientY;
+    baseLeft = r.left;
+    baseTop = r.top;
+    bar.style.left = `${r.left}px`;
+    bar.style.top = `${r.top}px`;
+    bar.style.bottom = "auto";
+    bar.style.transform = "none";
+    bar.classList.add("nri-pv-dragged");
+    window.addEventListener("pointermove", onMove, true);
+    window.addEventListener("pointerup", onUp, true);
+    e.preventDefault();
+    e.stopPropagation();
+  });
+}
+
+function placementMode() {
+  try {
+    const v = app.ui?.settings?.getSettingValue?.(PLACEMENT_SETTING);
+    if (v === "preview" || v === "default") return v;
+  } catch (err) {
+    /* ignore */
+  }
+  return "default";
+}
+
+function setPlacementMode(mode) {
+  const v = mode === "preview" ? "preview" : "default";
+  try {
+    app.ui?.settings?.setSettingValue?.(PLACEMENT_SETTING, v);
+  } catch (err) {
+    /* ignore */
+  }
+  return v;
+}
+
+function addPlacementSetting() {
+  try {
+    const s = app.ui?.settings;
+    if (!s?.addSetting) return;
+    s.addSetting({
+      id: PLACEMENT_SETTING,
+      category: ["NodeTools", "预览", "确定后的节点位置"],
+      name: "确定后，新节点的位置由谁决定",
+      type: "combo",
+      options: [
+        { text: "默认位置（插件算）", value: "default" },
+        { text: "预览图位置（用我拖的）", value: "preview" },
+      ],
+      defaultValue: "default",
+      tooltip: "默认位置：确定后插件把节点摆到它算好的地方；预览图位置：保留你在预览时拖到的位置。",
+    });
+  } catch (err) {
+    /* ignore */
+  }
+}
+
+function showPreviewBar(plan, apply) {
+  closePreviewBar();
+  ensureStyle();
+  // gapRefId：切换类节点替换时，新节点刚创建槡位不够，这里记一下"参照节点"（旧节点）的
+  // id，画线时如果新节点自己量不出行高，就换这个参照节点身上量。普通插入场景没有这个字段，
+  // 自然是 undefined，不影响原有行为。
+  previewGhost = { add: plan.add, del: plan.del, gapRefId: plan.gapRefId ?? null };
+  previewHiddenIds = new Set(plan.del.map((gh) => gh.id));
+  for (const gh of plan.del) gh.color = originalLinkColor(gh);
+
+  const added = plan.add.length;
+  const removed = plan.del.length;
+  const rows = [];
+  for (const gh of plan.add) rows.push(`<div class="nri-pv-row"><span class="nri-pv-tag add">+</span><span class="nri-pv-ty">${escapeHtml(gh.type)}</span><span class="nri-pv-path">${escapeHtml(ghostLabel(gh))}</span></div>`);
+  for (const gh of plan.del) rows.push(`<div class="nri-pv-row"><span class="nri-pv-tag del">−</span><span class="nri-pv-ty">${escapeHtml(gh.type)}</span><span class="nri-pv-path">${escapeHtml(ghostLabel(gh))}</span></div>`);
+  const shown = rows.slice(0, 8);
+  const more = rows.length - shown.length;
+
+  const bar = document.createElement("div");
+  bar.id = PREVIEW_BAR_ID;
+  bar.innerHTML = `
+    <div class="nri-pv-head" id="nri-pv-drag">${L("预览：连线变化", "Preview: link changes")}<span class="nri-pv-grip">⣿</span></div>
+    <div class="nri-pv-sub">${L(`新增 ${added} 条　·　断开 ${removed} 条　·　节点位置还没动`, `${added} new · ${removed} removed · node positions unchanged`)}</div>
+    <div class="nri-pv-seg" id="nri-pv-seg">
+      <button type="button" data-place="default" class="${placementMode() === "default" ? "on" : ""}">${L("默认位置", "Auto place")}</button>
+      <button type="button" data-place="preview" class="${placementMode() === "preview" ? "on" : ""}">${L("预览图位置", "Keep my position")}</button>
+    </div>
+    <div class="nri-pv-list">${shown.join("")}${more > 0 ? `<div class="nri-pv-more">${L(`还有 ${more} 条`, `${more} more`)}</div>` : ""}</div>
+    <div class="nri-pv-foot">
+      <span class="nri-pv-sp"></span>
+      <button class="nri-btn" id="nri-pv-cancel">${L("取消", "Cancel")} <span class="nri-key">Esc</span></button>
+      <button class="nri-btn pri" id="nri-pv-ok">${L("确定", "Apply")} <span class="nri-key">Enter</span></button>
+    </div>
+  `;
+  document.body.appendChild(bar);
+  placePreviewBarInitially(bar);
+  makePreviewBarDraggable(bar);
+
+  bar.querySelectorAll("#nri-pv-seg button").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      setPlacementMode(btn.dataset.place);
+      bar.querySelectorAll("#nri-pv-seg button").forEach((b2) => {
+        b2.classList.toggle("on", b2.dataset.place === btn.dataset.place);
+      });
+    });
+  });
+
+  const done = (run) => {
+    const runIt = run;
+    closePreviewBar();
+    if (runIt) runIt();
+  };
+
+  bar.querySelector("#nri-pv-ok").addEventListener("click", () => {
+    done(() => apply());
+  });
+  bar.querySelector("#nri-pv-cancel").addEventListener("click", () => {
+    done(null);
+    toast("info", L("已取消，图没有改动", "Cancelled — nothing changed"), null, 2000);
+  });
 
   const onKey = (e) => {
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
-      disarm();
+      done(null);
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      e.stopPropagation();
+      done(() => apply());
     }
   };
-
-  window.addEventListener("pointerdown", onDown, true);
-  window.addEventListener("pointermove", onMove, true);
+  previewKeys = onKey;
   window.addEventListener("keydown", onKey, true);
-  try {
-    el.style.cursor = "crosshair";
-  } catch (err) {
-    /* ignore */
-  }
-
-  armed = { nodes: list, el, onDown, onMove, onKey };
-  showArmedBar(list);
+  app.canvas?.setDirty?.(true, true);
 }
 
+// 要断开的线在真图上本来是什么颜色：优先线自己的颜色，其次按类型的默认色。
+// 和前端原生取色顺序一致（线颜色 → 类型色 → 默认色），不依赖任何连线插件。
+function originalLinkColor(gh) {
+  const canvas = app.canvas;
+  const link = getLink(app.graph, gh.id);
+  const byType = canvas?.constructor?.link_type_colors;
+  const tryType = (t) => (byType && (byType[t] || byType[String(t).toLowerCase()])) || null;
+  return (
+    (link && link.color) ||
+    tryType(gh.type) ||
+    (link && tryType(link.type)) ||
+    canvas?.default_link_color ||
+    "#999999"
+  );
+}
 
+// 画图期间让渲染器「看不见」要断开的那几条线。
+// 只是把 graph.links 换成一个过滤视图（Proxy，其余属性原样透传），同步调用结束后立刻换回。
+// 不改节点、不改连线、不写 store；原生渲染和自绘画线的插件都走 graph.links，所以两边都生效。
+function withHiddenPreviewLinks(graph, fn) {
+  const real = app.graph === graph ? graph?.links : null;
+  if (!previewHiddenIds || !previewHiddenIds.size || !real || typeof real.get !== "function") return fn();
+  const hidden = previewHiddenIds;
+  let hiddenCount = 0;
+  for (const id of hidden) if (real.get(id) !== undefined) hiddenCount++;
+  if (!hiddenCount) return fn();
+  const keep = (k) => !hidden.has(k) && !hidden.has(Number(k));
+  const filterIter = (it) => {
+    const arr = [];
+    for (const entry of it) {
+      const k = Array.isArray(entry) ? entry[0] : entry;
+      if (keep(k)) arr.push(entry);
+    }
+    return arr[Symbol.iterator]();
+  };
+  const view = new Proxy(real, {
+    get(target, p) {
+      switch (p) {
+        case "get":
+          return (k) => (keep(k) ? target.get(k) : undefined);
+        case "has":
+          return (k) => keep(k) && target.has(k);
+        case "size":
+          return target.size - hiddenCount;
+        case "keys":
+        case "values":
+        case "entries":
+        case Symbol.iterator:
+          return () => filterIter(target[p]());
+        case "forEach":
+          return (cb, thisArg) => {
+            for (const [k, v] of target) if (keep(k)) cb.call(thisArg, v, k, view);
+          };
+        default: {
+          const v = target[p];
+          return typeof v === "function" ? v.bind(target) : v;
+        }
+      }
+    },
+    ownKeys(target) {
+      // 不可配置的自身属性必须保留（Proxy 不变量），否则整帧绘制都会抛错。
+      return Reflect.ownKeys(target).filter((k) => {
+        if (typeof k !== "string" || keep(k)) return true;
+        const d = Reflect.getOwnPropertyDescriptor(target, k);
+        return !d || d.configurable === false;
+      });
+    },
+    getOwnPropertyDescriptor(target, k) {
+      const d = Reflect.getOwnPropertyDescriptor(target, k);
+      if (d && d.configurable && typeof k === "string" && !keep(k)) d.enumerable = false;
+      return d;
+    },
+  });
+  graph.links = view;
+  try {
+    return fn();
+  } finally {
+    graph.links = real;
+  }
+}
+
+function closePreviewBar() {
+  if (previewKeys) {
+    try {
+      window.removeEventListener("keydown", previewKeys, true);
+    } catch (err) {
+      /* ignore */
+    }
+    previewKeys = null;
+  }
+  document.getElementById(PREVIEW_BAR_ID)?.remove();
+  previewHiddenIds = null;
+  previewGhost = null;
+  app.canvas?.setDirty?.(true, true);
+}
+
+function runInsert(targets, link, g) {
+  if (!previewSettingOn()) {
+    applyInsert(targets, link, g);
+    return;
+  }
+  const plan = dryRunInsert(targets, link, g);
+  if (!plan || (!plan.add.length && !plan.del.length)) {
+    applyInsert(targets, link, g);
+    return;
+  }
+  plan.linkId = link.id;
+  plan.targetIds = (targets ?? []).map((n) => n.id);
+  showPreviewBar(plan, () => {
+    if (!getLink(app.graph, link.id)) {
+      toast("warn", "这条线已经不在了", "预览作废，没有改动。", 4000);
+      return;
+    }
+    const kept = captureKeptPositions(plan);
+    applyInsert(targets, link, g);
+    restoreKeptPositions(kept);
+  });
+}
+
+function captureKeptPositions(plan) {
+  if (placementMode() !== "preview") return null;
+  const g = app.graph;
+  const out = [];
+  for (const id of plan?.targetIds ?? []) {
+    const n = g?.getNodeById?.(id);
+    if (!n?.pos) continue;
+    out.push({ id, pos: [n.pos[0], n.pos[1]] });
+  }
+  return out.length ? out : null;
+}
+
+function restoreKeptPositions(list) {
+  if (!list || !list.length) return;
+  const g = app.graph;
+  for (const rec of list) {
+    const n = g?.getNodeById?.(rec.id);
+    if (!n?.pos) continue;
+    n.pos[0] = rec.pos[0];
+    n.pos[1] = rec.pos[1];
+    n.setDirtyCanvas?.(true, true);
+  }
+  g?.setDirtyCanvas?.(true, true);
+  app.canvas?.setDirty?.(true, true);
+}
+
+// 2026-12-03 晚新增：预览里两条"身份不同"的线（不同的节点+槡位组合），估算/真实位置算出来
+// 挨得太近甚至重合时，人眼会误以为是"一个端口接了两条线"的错误显示（真机截图证实过这个
+// 误导效果）。不再去纠结"怎么精确预测节点未来会长成什么样子"去避免这种重合——折叠行、
+// 节点边缘留白之类的真实渲染细节太多，越猜越容易漏、越容易在下一个场景里踩新坑。改成
+// 事后检测：画线前，把这一批线的端点按"同一侧（源端/目标端）+ 同一个节点"分组，组内两两
+// 比较——如果两个点挨得非常近，且它们的槡位身份不同，就判定成"必须拆开看清楚"的误判场景，
+// 把两个点沿竖直方向各自错开一点，让画面上能看出这里有两个独立的点。如果槡位身份相同
+// （比如一个输出口合法地拖给好几个下游，一拖多），说明这些点本来就该重合在真实的同一个
+// 点上，不碰——这才是关键：判断依据是"身份是否相同"，不是单纯"离得近不近"，这样不会
+// 误伤一拖多这种本来正确的画法。
+function resolveCollidingEndpoints(items, scale) {
+  const COLLIDE_SCREEN_PX = 6; // 判定"挨得太近"的门槛（屏幕像素，不受缩放影响）
+  const NUDGE_SCREEN_PX = 5; // 错开的距离（屏幕像素，不受缩放影响）
+  const collideDist = COLLIDE_SCREEN_PX / scale;
+  const nudgeDist = NUDGE_SCREEN_PX / scale;
+  const groups = new Map();
+  for (const it of items) {
+    const key = `${it.which}:${it.nodeId}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(it);
+  }
+  for (const list of groups.values()) {
+    for (let i = 0; i < list.length; i++) {
+      for (let j = i + 1; j < list.length; j++) {
+        const a = list[i];
+        const b = list[j];
+        if (a.slot === b.slot) continue; // 同一身份（一拖多等合法场景），不碰
+        const dx = a.point[0] - b.point[0];
+        const dy = a.point[1] - b.point[1];
+        if (Math.hypot(dx, dy) >= collideDist) continue;
+        a.point[1] -= nudgeDist / 2;
+        b.point[1] += nudgeDist / 2;
+      }
+    }
+  }
+}
+
+function drawPreviewGhosts(canvas, ctx) {
+  if (!previewGhost || !ctx) return;
+  const graph = canvas?.graph;
+  if (!graph) return;
+  const scale = markScaleOf(canvas);
+  const gapRef = previewGhost.gapRefId != null ? graph.getNodeById?.(previewGhost.gapRefId) : null;
+
+  // 先把所有线（断开+新增）的端点算好，再统一跑一遍"挨得太近但身份不同就错开"，最后才画线
+  // ——这样碰撞检测能看到这一批全部的线，不受画的先后顺序影响。
+  const entries = [];
+  const allGhosts = [
+    ...previewGhost.del.map((gh) => ({ gh, isAdd: false })),
+    ...previewGhost.add.map((gh) => ({ gh, isAdd: true })),
+  ];
+  for (const { gh, isAdd } of allGhosts) {
+    const a = graph.getNodeById?.(gh.origin);
+    const b = graph.getNodeById?.(gh.target);
+    if (!a || !b) continue;
+    // 槡位序号超出节点"此刻真实"数组长度时（切换类新节点槡位还没长够），用估算位置
+    // 代替直接 slotPos（否则会退化到节点左上角，画出来的线全挤在一起）。
+    const s = gh.originSlot >= 0 ? estimateSlotPos(a, gh.originSlot, false, gapRef) : null;
+    const t = gh.targetSlot >= 0 ? estimateSlotPos(b, gh.targetSlot, true, gapRef) : null;
+    if (!s || !t) continue;
+    entries.push({ gh, isAdd, s, t });
+  }
+
+  const originPoints = entries.map((e) => ({ which: "origin", nodeId: e.gh.origin, slot: e.gh.originSlot, point: e.s }));
+  const targetPoints = entries.map((e) => ({ which: "target", nodeId: e.gh.target, slot: e.gh.targetSlot, point: e.t }));
+  resolveCollidingEndpoints([...originPoints, ...targetPoints], scale);
+
+  ctx.save();
+  try {
+    applyMarkTransform(canvas, ctx);
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    // 画的顺序保持和之前一样：先画要断开的虚线（真线已被跳过不画），再画新增的实线。
+    for (const e of entries) {
+      const { s, t, isAdd, gh } = e;
+      const dist = Math.hypot(t[0] - s[0], t[1] - s[1]);
+      const off = Math.max(30, dist * 0.25);
+      ctx.beginPath();
+      ctx.moveTo(s[0], s[1]);
+      ctx.bezierCurveTo(s[0] + off, s[1], t[0] - off, t[1], t[0], t[1]);
+      if (isAdd) {
+        ctx.setLineDash([]);
+        ctx.strokeStyle = "rgba(124,252,154,0.62)";
+        ctx.lineWidth = 3 / scale;
+        ctx.stroke();
+        continue;
+      }
+      // 要断开的线：真线在绘制期间被跳过（withHiddenPreviewLinks），这里用原色画一条虚线代表它
+      ctx.setLineDash([7 / scale, 6 / scale]);
+      ctx.strokeStyle = gh.color || "rgba(255,120,120,0.85)";
+      ctx.globalAlpha = 0.9;
+      ctx.lineWidth = 1.8 / scale;
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
+    }
+  } finally {
+    ctx.restore();
+  }
+}
 let newMenuApiUsed = false;
 
 
 const MENU_I18N = {
-  zh: { insert: "插入到连线", sep: "从连线中分离", cut: "断开连线" },
-  en: { insert: "Insert into link", sep: "Detach from link", cut: "Disconnect link" },
+  zh: { insert: "插入到连线", sep: "从连线中分离", cut: "断开连线", mark: "高亮这条线", unmark: "取消高亮", clear: "清除全部高亮" },
+  en: { insert: "Insert into link", sep: "Detach from link", cut: "Disconnect link", mark: "Highlight this link", unmark: "Remove highlight", clear: "Clear all highlights" },
 };
 
 function menuLang() {
@@ -2954,6 +3932,18 @@ function sepText() {
 
 function cutText() {
   return MENU_I18N[menuLang()].cut;
+}
+
+function markText() {
+  return MENU_I18N[menuLang()].mark;
+}
+
+function unmarkText() {
+  return MENU_I18N[menuLang()].unmark;
+}
+
+function clearMarkText() {
+  return MENU_I18N[menuLang()].clear;
 }
 
 
@@ -3092,6 +4082,7 @@ const EN_RULES = [
 
   [/^已插入 (.+)$/, "Inserted $1"],
   [/^已断开 (.+)$/, "Disconnected $1"],
+  [/^已清除 (\d+) 处高亮$/, "Cleared $1 highlights"],
   [/^已一起接上 1 条线$/, "Connected 1 link"],
   [/^已一起接上 (\d+) 条线$/, "Connected $1 links"],
   [/^接上了 (\d+) \/ (\d+) 条$/, "Connected $1 / $2 links"],
@@ -3521,6 +4512,8 @@ function disconnectLink(graph, linkId) {
     return false;
   }
 
+  dropMarksForLink(g, link.id);
+
   lastReport = `ComfyUI-NodeInserter v${VERSION} — ${tr("断开连线")}\n${from} → ${to}  (${type})`;
   console.log(LOG, "断开连线", { link: link.id, from, to, type });
   toast("success", `已断开 ${nodeName(a)} → ${nodeName(b)}`, null, 2600);
@@ -3533,6 +4526,826 @@ function buildCutItem(graph, link) {
     content: `✂ ${cutText()}`,
     callback: () => {
       disconnectLink(graph, id);
+    },
+  };
+}
+
+const MARK_LIMIT = 60;
+// 探针（插入模式里临时闪的那个）仍用固定青色：它是"临时"的，应该和真正标好的高亮区分开。
+const MARK_COLOR = "rgba(34,224,255,";
+
+/** 每条高亮线各自的颜色（主人 2026-11-29：原来全都一个颜色，要各自不一样，且「完全放开」）
+ *
+ * 做法：色相 = seq × 黄金角(137.508°) mod 360。
+ * 用黄金角而不是固定小色板，是因为**条数不限**、且相邻两条的色相总是差得最开；
+ * 固定色板到第 N+1 条就会和第一条撞色。
+ * 饱和度/亮度固定偏高，保证在深色画布上看得清。
+ */
+function markHueOf(seq) {
+  return ((Number(seq) || 0) * 137.508) % 360;
+}
+
+function markColorOf(seq, alpha) {
+  const a = alpha === undefined || alpha === null ? 1 : alpha;
+  return `hsla(${markHueOf(seq).toFixed(1)}, 88%, 62%, ${a})`;
+}
+
+const marks = [];
+let markSeq = 0;
+let markProbe = null;
+let warnedMarkDraw = false;
+
+function graphScopeOfGraph(graph) {
+  const root = graph?.rootGraph ?? graph;
+  return {
+    rootId: String(root?.id ?? ""),
+    graphId: String(graph?.id ?? ""),
+  };
+}
+
+function linkSignature(link) {
+  return `${link?.origin_id},${link?.origin_slot},${link?.target_id},${link?.target_slot}`;
+}
+
+function markKeyOf(graph, linkId) {
+  const sc = graphScopeOfGraph(graph);
+  return `${sc.rootId}\u0001${sc.graphId}\u0001${linkId}`;
+}
+
+function markIndexOf(graph, linkId) {
+  const key = markKeyOf(graph, linkId);
+  return marks.findIndex((m) => m.key === key);
+}
+
+function isLinkMarked(graph, link) {
+  if (!graph || !link) return false;
+  const i = markIndexOf(graph, link.id);
+  if (i < 0) return false;
+  return marks[i].sig === linkSignature(link);
+}
+
+function markEntriesFor(graph) {
+  if (!graph || !marks.length) return [];
+  const sc = graphScopeOfGraph(graph);
+  const out = [];
+  for (let i = marks.length - 1; i >= 0; i--) {
+    const m = marks[i];
+    if (m.rootId !== sc.rootId || m.graphId !== sc.graphId) continue;
+    const link = getLink(graph, m.id);
+    if (!link || linkSignature(link) !== m.sig) {
+      marks.splice(i, 1);
+      continue;
+    }
+    out.push({ link, mark: m });
+  }
+  out.reverse();
+  return out;
+}
+
+function markCount() {
+  return marks.length;
+}
+
+function setLinkMark(graph, linkId, on) {
+  const g = graph ?? app.canvas?.graph ?? app.graph;
+  const link = getLink(g, linkId);
+  if (!g || !link) {
+    toast("warn", "这条线已经不在了", null, 3000);
+    return false;
+  }
+  const key = markKeyOf(g, link.id);
+  const i = marks.findIndex((m) => m.key === key);
+  const want = on !== false;
+  if (want) {
+    if (i < 0) {
+      const sc = graphScopeOfGraph(g);
+      marks.push({
+        key,
+        rootId: sc.rootId,
+        graphId: sc.graphId,
+        id: link.id,
+        sig: linkSignature(link),
+        seq: ++markSeq,
+      });
+      if (marks.length > MARK_LIMIT) {
+        // 2026-12-01 修复：原来 marks.shift() 淘汰的是"全局最老"的一条，
+        // 会误删别的子图里用户还想留着的高亮。改成只淘汰"同一张图（同
+        // rootId+graphId）里最老"的一条；找不到同范围的才退回原行为兜底。
+        const sc2 = graphScopeOfGraph(g);
+        const sameScopeIdx = marks.findIndex((m) => m.rootId === sc2.rootId && m.graphId === sc2.graphId);
+        if (sameScopeIdx >= 0) marks.splice(sameScopeIdx, 1);
+        else marks.shift();
+      }
+    }
+  } else if (i >= 0) {
+    marks.splice(i, 1);
+  }
+  app.canvas?.setDirty?.(true, true);
+  return true;
+}
+
+function toggleLinkMark(graph, link) {
+  if (!link) return false;
+  return setLinkMark(graph, link.id, !isLinkMarked(graph, link));
+}
+
+function dropMarksForLink(graph, linkId) {
+  const sc = graphScopeOfGraph(graph);
+  for (let i = marks.length - 1; i >= 0; i--) {
+    const m = marks[i];
+    if (m.id === linkId && m.rootId === sc.rootId && m.graphId === sc.graphId) {
+      marks.splice(i, 1);
+    }
+  }
+  if (markProbe && markProbe.id === linkId) markProbe = null;
+}
+
+function clearMarks() {
+  const n = marks.length;
+  marks.length = 0;
+  markProbe = null;
+  app.canvas?.setDirty?.(true, true);
+  if (n > 0) toast("success", `已清除 ${n} 处高亮`, null, 2200);
+  return n;
+}
+
+function setProbeMark(link) {
+  const cnv = app.canvas;
+  if (!cnv) return;
+  const g = cnv.graph ?? app.graph;
+  const key = link && g ? markKeyOf(g, link.id) : null;
+  if ((markProbe?.key ?? null) === key) return;
+  markProbe = null;
+  if (link && g) {
+    const sc = graphScopeOfGraph(g);
+    markProbe = {
+      key,
+      rootId: sc.rootId,
+      graphId: sc.graphId,
+      id: link.id,
+      sig: linkSignature(link),
+    };
+  }
+  try {
+    cnv.setDirty?.(true, true);
+  } catch (err) {
+    /* ignore */
+  }
+}
+
+function probeLinkFor(graph) {
+  const m = markProbe;
+  if (!m || !graph) return null;
+  const sc = graphScopeOfGraph(graph);
+  if (m.rootId !== sc.rootId || m.graphId !== sc.graphId) return null;
+  const link = getLink(graph, m.id);
+  if (!link || linkSignature(link) !== m.sig) {
+    markProbe = null;
+    return null;
+  }
+  return link;
+}
+
+function markScaleOf(canvas) {
+  const s = canvas?.ds?.scale;
+  return s && isFinite(s) && s > 0 ? s : 1;
+}
+
+function applyMarkTransform(canvas, ctx) {
+  if (typeof canvas?.ds?.toCanvasContext === "function") {
+    canvas.ds.toCanvasContext(ctx);
+    return;
+  }
+  const s = markScaleOf(canvas);
+  const dpr = canvas?.dpr || 1;
+  const off = canvas?.ds?.offset || [0, 0];
+  ctx.setTransform(dpr * s, 0, 0, dpr * s, dpr * off[0] * s, dpr * off[1] * s);
+}
+
+function markPolylineOf(graph, link) {
+  const variants = linkVariants(graph, link);
+  if (!variants.length) return null;
+  const classic = variants.find((v) => v.kind === "splineClassic");
+  const pts = (classic || variants[0]).pts;
+  return pts && pts.length >= 2 ? pts : null;
+}
+
+function polylineMidpoint(pts) {
+  if (!pts || pts.length < 2) return null;
+  let total = 0;
+  for (let i = 1; i < pts.length; i++) {
+    total += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+  }
+  if (!(total > 0)) return null;
+  let left = total / 2;
+  for (let i = 1; i < pts.length; i++) {
+    const d = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+    if (left <= d) {
+      const t = d > 0 ? left / d : 0;
+      return [pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * t, pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * t];
+    }
+    left -= d;
+  }
+  return pts[pts.length - 1];
+}
+
+function strokeMarkRings(ctx, graph, link, scale, alpha, color) {
+  const a = graph.getNodeById?.(link.origin_id);
+  const b = graph.getNodeById?.(link.target_id);
+  if (!a || !b) return;
+  const anchors = [];
+  if (link.origin_slot >= 0) anchors.push(slotPos(a, link.origin_slot, false));
+  if (link.target_slot >= 0) anchors.push(slotPos(b, link.target_slot, true));
+  for (const p of anchors) {
+    if (!p || !isFinite(p[0]) || !isFinite(p[1])) continue;
+    ctx.beginPath();
+    ctx.arc(p[0], p[1], 9 / scale, 0, Math.PI * 2);
+    ctx.strokeStyle = `rgba(2,16,22,${0.45 * alpha})`;
+    ctx.lineWidth = 4.6 / scale;
+    ctx.stroke();
+    ctx.strokeStyle = color || `${MARK_COLOR}${0.95 * alpha})`;
+    ctx.lineWidth = 2.2 / scale;
+    ctx.stroke();
+  }
+}
+
+/** 沿贝塞尔曲线按「弧长」取点，返回 { point, dir }。
+ *
+ * 为什么不能直接取 t=0.16：t 是参数、不是距离。遇到「反向线」（目标在源左侧）时，
+ * 曲线一开始会先往右鼓出去再拐回来，t=0.16 对应的实际距离只有 10px，
+ * 正好落在半径 9px 的端点圆环里，箭头就糊在圆环上了（2026-11-29 实测）。
+ * 现在按真实弧长定位，屏幕上离圆环多远是固定的。
+ */
+function bezierAtDistance(curve, wantDist) {
+  const SEG = 96;
+  let prev = bezierPointAt(curve, 0);
+  let acc = 0;
+  for (let i = 1; i <= SEG; i++) {
+    const u = i / SEG;
+    const cur = bezierPointAt(curve, u);
+    const d = Math.hypot(cur[0] - prev[0], cur[1] - prev[1]);
+    if (acc + d >= wantDist) {
+      const need = wantDist - acc;
+      const k = d > 0 ? need / d : 0;
+      const px = prev[0] + (cur[0] - prev[0]) * k;
+      const py = prev[1] + (cur[1] - prev[1]) * k;
+      return { point: [px, py], dir: [cur[0] - prev[0], cur[1] - prev[1]] };
+    }
+    acc += d;
+    prev = cur;
+  }
+  // 曲线太短：退到中点方向
+  const a = bezierPointAt(curve, 0);
+  const b = bezierPointAt(curve, 1);
+  return { point: a, dir: [b[0] - a[0], b[1] - a[1]] };
+}
+
+/** 三点外接圆（用于把箭头画成一小段弧，避免混入直线指令） */
+function circumcircle(a, b, c) {
+  const d = 2 * (a[0] * (b[1] - c[1]) + b[0] * (c[1] - a[1]) + c[0] * (a[1] - b[1]));
+  if (!(Math.abs(d) > 1e-9)) return null;
+  const a2 = a[0] * a[0] + a[1] * a[1];
+  const b2 = b[0] * b[0] + b[1] * b[1];
+  const c2 = c[0] * c[0] + c[1] * c[1];
+  const ux = (a2 * (b[1] - c[1]) + b2 * (c[1] - a[1]) + c2 * (a[1] - b[1])) / d;
+  const uy = (a2 * (c[0] - b[0]) + b2 * (a[0] - c[0]) + c2 * (b[0] - a[0])) / d;
+  return { c: [ux, uy], r: Math.hypot(a[0] - ux, a[1] - uy) };
+}
+
+/** 方向箭头：贴着出口端、沿曲线切线，画一个「V」形箭头。
+ *
+ * 位置：沿用弧长定位，落在端点圆环（9px）之外，因此不会和圆环糊在一起。
+ * 形状：两段短弧拼成一个 V（尖角朝流动方向），不产生任何直线段指令。
+ */
+function strokeMarkArrow(canvas, ctx, graph, link, scale, alpha, color) {
+  const curve = markCurveOf(canvas, graph, link);
+  if (!curve) return;
+
+  const len = Math.hypot(curve[3][0] - curve[0][0], curve[3][1] - curve[0][1]);
+  const shown = Math.max(6 / scale, Math.min(len * 0.22, 26 / scale));
+  const at = bezierAtDistance(curve, shown);
+  if (!at) return;
+  let dx = at.dir[0];
+  let dy = at.dir[1];
+  let l = Math.hypot(dx, dy);
+  if (!(l > 0)) return;
+  dx /= l;
+  dy /= l;
+
+  const tipLen = 10 / scale;
+  const halfW = 6.4 / scale;
+  const tip = [at.point[0] + dx * tipLen * 0.55, at.point[1] + dy * tipLen * 0.55];
+  const base = [at.point[0] - dx * tipLen * 0.45, at.point[1] - dy * tipLen * 0.45];
+  const nx = -dy;
+  const ny = dx;
+  const wingA = [base[0] + nx * halfW, base[1] + ny * halfW];
+  const wingB = [base[0] - nx * halfW, base[1] - ny * halfW];
+
+  const fill = color || `${MARK_COLOR}${0.95 * alpha})`;
+
+  // 每段弧都过「翼 → 尖 → 翼」三点，半径够大时看起来就是两条直边组成的 V
+  const drawArc = (p0, pm, p1) => {
+    const cc = circumcircle(p0, pm, p1);
+    if (!cc || !isFinite(cc.r) || cc.r <= 0) return;
+    const a0 = Math.atan2(p0[1] - cc.c[1], p0[0] - cc.c[0]);
+    const am = Math.atan2(pm[1] - cc.c[1], pm[0] - cc.c[0]);
+    const a1 = Math.atan2(p1[1] - cc.c[1], p1[0] - cc.c[0]);
+    // 选「经过 pm」的那一段
+    const norm = (x) => {
+      while (x < 0) x += Math.PI * 2;
+      while (x >= Math.PI * 2) x -= Math.PI * 2;
+      return x;
+    };
+    const cw = norm(a1 - a0);
+    const passesCw = norm(am - a0) <= cw + 1e-6;
+    ctx.beginPath();
+    ctx.arc(cc.c[0], cc.c[1], cc.r, a0, a1, !passesCw);
+    ctx.strokeStyle = fill;
+    ctx.lineWidth = 2.4 / scale;
+    ctx.stroke();
+  };
+
+  // V 的两笔：翼A → 尖 → 翼B（分两段画，尖角自然出现）
+  drawArc(wingA, tip, base);
+  drawArc(base, tip, wingB);
+}
+
+function hasCustomLinkRenderer(canvas) {
+  try {
+    return !!canvas && Object.prototype.hasOwnProperty.call(canvas, "drawConnections");
+  } catch (err) {
+    return false;
+  }
+}
+
+function markCurveOf(canvas, graph, link) {
+  if (!hasCustomLinkRenderer(canvas)) return null;
+  const a = graph?.getNodeById?.(link?.origin_id);
+  const b = graph?.getNodeById?.(link?.target_id);
+  if (!a || !b) return null;
+  const s = link.origin_slot >= 0 ? slotPos(a, link.origin_slot, false) : null;
+  const t = link.target_slot >= 0 ? slotPos(b, link.target_slot, true) : null;
+  if (!s || !t || !isFinite(s[0]) || !isFinite(s[1]) || !isFinite(t[0]) || !isFinite(t[1])) {
+    return null;
+  }
+  const dist = Math.hypot(t[0] - s[0], t[1] - s[1]);
+  const off = Math.max(30, dist * 0.25);
+  return [s, [s[0] + off, s[1]], [t[0] - off, t[1]], t];
+}
+
+function bezierPointAt(p, u) {
+  const v = 1 - u;
+  const a = v * v * v;
+  const b = 3 * v * v * u;
+  const c = 3 * v * u * u;
+  const d = u * u * u;
+  return [
+    a * p[0][0] + b * p[1][0] + c * p[2][0] + d * p[3][0],
+    a * p[0][1] + b * p[1][1] + c * p[2][1] + d * p[3][1],
+  ];
+}
+
+/* ============ 高亮跟随「实际画出来的线」 ============
+ *
+ * 主人 2026-11-29：装了连线动画插件后，高亮不跟着动。要求「兼容别的动画插件」，
+ * 而且「有动画就贴动画线，没动画就贴原生线，总之贴着我看见的那条」。
+ *
+ * 做法（不认任何插件、不读它的对象）：
+ *   在画布真正绘制连线时，临时钩住 ctx 的路径方法，把「这一帧实际画出来的路径」录下来；
+ *   然后按端点把路径对回 link；高亮直接用录到的路径描边。
+ *
+ * 为什么这样对所有插件都成立：不管谁的算法、有没有波浪/流光，
+ * 最终都要调用 ctx.moveTo/lineTo/bezierCurveTo 落到画布上。
+ * 录到的是「已经发生的事实」，所以插件画成什么样，高亮就贴成什么样。
+ * 没有动画的线（原生绘制）同样会被录到，于是自然贴着原生线——不需要区分两种渲染器。
+ *
+ * 开销控制：只保留「端点和被高亮线的端点吻合」的路径，其余立刻丢弃，
+ * 不建数组、不存点，所以成本只与高亮条数有关，与全图线数无关。
+ */
+
+const TRACE_ID = "__ntLinkTrace";
+
+function traceStore(canvas) {
+  if (!canvas) return null;
+  let store = canvas[TRACE_ID];
+  if (!store) {
+    store = { map: new Map(), recording: false, hooked: false, keySig: "", stamp: 0 };
+    try {
+      Object.defineProperty(canvas, TRACE_ID, { value: store, configurable: true });
+    } catch (err) {
+      return null;
+    }
+  }
+  return store;
+}
+
+/** 把端点坐标量化成 key：容忍几像素误差，避免浮点抖动导致匹配不上 */
+function traceKeyOf(x, y) {
+  return `${Math.round(x / 4)},${Math.round(y / 4)}`;
+}
+
+/** 当前这帧要录哪些 link：返回 端点key → 端点key 的集合 + 允许的端点表 */
+function traceTargetsOf(canvas, graph) {
+  const list = markEntriesFor(graph);
+  const probe = probeLinkFor(graph);
+  const wanted = [];
+  for (const item of list) wanted.push({ link: item.link, mark: item.mark });
+  if (probe) wanted.push({ link: probe, mark: null });
+  if (!wanted.length) return null;
+
+  // 端点集合：出口坐标数组（逐个比距离）+ 配对表
+  const starts = [];
+  const pairs = [];
+  for (const w of wanted) {
+    const l = w.link;
+    const a = graph.getNodeById?.(l.origin_id);
+    const b = graph.getNodeById?.(l.target_id);
+    if (!a || !b) continue;
+    const s = l.origin_slot >= 0 ? slotPos(a, l.origin_slot, false) : null;
+    const t = l.target_slot >= 0 ? slotPos(b, l.target_slot, true) : null;
+    if (!s || !t) continue;
+    starts.push(s);
+    pairs.push({ link: l, ks: traceKeyOf(s[0], s[1]), kt: traceKeyOf(t[0], t[1]), start: s, end: t });
+  }
+  if (!pairs.length) return null;
+  return { starts, pairs, wanted };
+}
+
+/** 端点最近匹配：找出录到的路径属于哪个 link（起点贴出口、终点贴入口） */
+function traceMatchOf(trace, hit) {
+  let best = null;
+  let bestD = Infinity;
+  for (const p of trace) {
+    const ds = Math.hypot(hit.sx - p.start[0], hit.sy - p.start[1]);
+    const de = Math.hypot(hit.ex - p.end[0], hit.ey - p.end[1]);
+    const d = ds + de;
+    if (d < bestD) {
+      bestD = d;
+      best = p;
+    }
+  }
+  // 允许的误差：端点各 12px 以内（缩放很小时也能对上）
+  if (best && bestD <= 24) return best;
+  return null;
+}
+
+/** 安装钩子（只装一次）。没开录制时每个方法立即 return，几乎零成本。 */
+/** 起点是否落在某条高亮线的出口附近（用距离判定，不用量化 key）
+ *
+ * 容差 16px：足够吸收「插槽位置 vs 插件实际起点」的算法差异，
+ * 又小到不会把相邻的另一条线的起点误认成同一条（相邻插槽一般相隔 >20px）。
+ */
+function nearAnyOutlet(store, x, y) {
+  const starts = store?.targets?.starts;
+  if (!starts || !starts.length) return false;
+  for (let i = 0; i < starts.length; i++) {
+    const p = starts[i];
+    const dx = x - p[0];
+    const dy = y - p[1];
+    if (dx * dx + dy * dy <= 256) return true; // 16^2
+  }
+  return false;
+}
+
+function installTraceHook(canvas) {
+  const store = traceStore(canvas);
+  if (!store || store.hooked) return store;
+  const ctxs = [canvas.ctx, canvas.bgctx].filter((c) => c && typeof c.beginPath === "function");
+  if (!ctxs.length) return null;
+
+  for (const ctx of ctxs) {
+    const oBegin = ctx.beginPath;
+    const oMove = ctx.moveTo;
+    const oLine = ctx.lineTo;
+    const oBez = ctx.bezierCurveTo;
+    const oQuad = ctx.quadraticCurveTo;
+    const oStroke = ctx.stroke;
+
+    // 每条路径一个轻量状态。关键优化：moveTo 时就用起点和「高亮线出口」比对，
+    // 对不上 → 整条路径短路，后续 lineTo/stroke 全都不录。
+    // 为什么不用「量化 key + Map 查找」：量化在边界上会漏配
+    // （插槽位置算出的 x 与插件实际画的 x 差几像素，除 4 取整后编号可能差 1）。
+    // 高亮通常只有几条，逐个比距离更稳，开销可以忽略。
+    const state = { on: false, want: false, ops: null, sx: 0, sy: 0 };
+
+    ctx.beginPath = function () {
+      if (state.on) {
+        state.ops = null;
+        state.want = false;
+        state.hasStart = false;
+      }
+      return oBegin.apply(ctx, arguments);
+    };
+    ctx.moveTo = function (x, y) {
+      if (state.on) {
+        state.sx = x;
+        state.sy = y;
+        state.hasStart = true;
+        state.want = nearAnyOutlet(store, x, y);
+        state.ops = state.want ? [[1, x, y]] : null;
+      }
+      return oMove.apply(ctx, arguments);
+    };
+    ctx.lineTo = function (x, y) {
+      if (state.on && state.want && state.ops) state.ops.push([2, x, y]);
+      return oLine.apply(ctx, arguments);
+    };
+    ctx.bezierCurveTo = function (a, b, c, d, e, f) {
+      if (state.on && state.want && state.ops) state.ops.push([3, a, b, c, d, e, f]);
+      return oBez.apply(ctx, arguments);
+    };
+    ctx.quadraticCurveTo = function (a, b, c, d) {
+      if (state.on && state.want && state.ops) state.ops.push([4, a, b, c, d]);
+      return oQuad.apply(ctx, arguments);
+    };
+    ctx.stroke = function () {
+      if (state.on && state.want && state.ops && state.ops.length >= 2) {
+        try {
+          const hit = {
+            ops: state.ops,
+            sx: state.sx,
+            sy: state.sy,
+            ex: lastPointOf(state.ops)[0],
+            ey: lastPointOf(state.ops)[1],
+          };
+          if (store.onStroke) store.onStroke(hit);
+        } catch (err) {
+          /* ignore */
+        }
+      }
+      if (state.on) {
+        state.ops = null;
+        state.want = false;
+      }
+      return oStroke.apply(ctx, arguments);
+    };
+
+    store.ctxStates = store.ctxStates || [];
+    store.ctxStates.push(state);
+  }
+
+  store.hooked = true;
+  return store;
+}
+
+function lastPointOf(ops) {
+  for (let i = ops.length - 1; i >= 0; i--) {
+    const o = ops[i];
+    if (o[0] === 1 || o[0] === 2) return [o[1], o[2]];
+    if (o[0] === 3) return [o[5], o[6]];
+    if (o[0] === 4) return [o[3], o[4]];
+  }
+  return [0, 0];
+}
+
+/** 包住一次绘制：开启录制 → 跑 → 关闭，并把匹配到的路径写进 store.map */
+function withTrace(canvas, fn) {
+  /* 2026-11-30 性能优化：没有高亮线时完全不录制。
+   *
+   * 原来是无条件每帧开启录制：即使一条高亮都没有，画布每帧几万次
+   * beginPath/moveTo/lineTo/stroke 都要先进包装函数判断一遍，
+   * 复杂工作流（200+ 节点、几百条动画线）会明显卡顿。
+   * 现在先看「本帧有没有录制目标」，没有就直接交给原生绘制。
+   * 跟随功能本身不受影响：有高亮时照常跟随动画线。
+   */
+  const store0 = traceStore(canvas);
+  const t0 = store0?.targets;
+  if (!t0 || !t0.pairs || !t0.pairs.length) return fn();
+
+  const store = installTraceHook(canvas);
+  if (!store) return fn();
+  const states = store.ctxStates || [];
+  if (!states.length) return fn();
+
+  const targets = store.targets;
+  for (const st of states) {
+    st.on = true;
+    st.ops = null;
+  }
+
+  const collected = new Map();
+  store.onStroke = (hit) => {
+    if (!targets) return;
+    // 快速过滤：起点不在任何被高亮线的出口附近 → 直接丢，连匹配都不做
+    if (!nearAnyOutlet(store, hit.sx, hit.sy)) return;
+    const p = traceMatchOf(targets.pairs, hit);
+    if (!p) return;
+    // 同一条线一帧可能画多次（阴影/光带/小球），取 ops 最多的那条当主路径
+    const prev = collected.get(p.link.id);
+    if (!prev || hit.ops.length > prev.length) collected.set(p.link.id, hit.ops);
+  };
+
+  try {
+    return fn();
+  } finally {
+    for (const st of states) {
+      st.on = false;
+      st.ops = null;
+    }
+    store.onStroke = null;
+    // ⚠️ 关键：drawBackCanvas 和 drawFrontCanvas 会各调一次 withTrace。
+    // 有的插件把连线画在背景层（DD-Nodes 就是），前景层那条什么都没录到；
+    // 如果照样用空 Map 覆盖，就会把背景层录到的结果抹掉（实测就是这个原因导致
+    // 页面看着正常、store.map 却永远是 0）。
+    // 所以：只在这一帧真的录到东西时才覆盖；本帧没录到就保留上一次的结果。
+    if (collected.size > 0) {
+      store.map = collected;
+      store.stamp = (store.stamp || 0) + 1;
+    } else if (!store.map) {
+      store.map = collected;
+    }
+  }
+}
+
+/** 取某条高亮线这一帧录到的路径（没有就返回 null，走原来的画法兜底） */
+function tracedPathOf(canvas, link) {
+  const store = canvas?.[TRACE_ID];
+  if (!store || !store.map) return null;
+  return store.map.get(link.id) || null;
+}
+
+/** 用录到的指令重放路径 */
+function replayTraced(ctx, ops) {
+  if (!ops || ops.length < 2) return false;
+  ctx.beginPath();
+  for (const o of ops) {
+    if (o[0] === 1) ctx.moveTo(o[1], o[2]);
+    else if (o[0] === 2) ctx.lineTo(o[1], o[2]);
+    else if (o[0] === 3) ctx.bezierCurveTo(o[1], o[2], o[3], o[4], o[5], o[6]);
+    else if (o[0] === 4) ctx.quadraticCurveTo(o[1], o[2], o[3], o[4]);
+  }
+  return true;
+}
+
+function markMidpointOf(canvas, graph, link) {
+  const curve = markCurveOf(canvas, graph, link);
+  if (curve) return bezierPointAt(curve, 0.5);
+  return polylineMidpoint(markPolylineOf(graph, link));
+}
+
+function strokeMarkBand(canvas, ctx, graph, link, scale, alpha, color) {
+  // 优先用「这一帧实际画出来的路径」——动画线、原生线都能贴住
+  const traced = tracedPathOf(canvas, link);
+  if (traced && replayTraced(ctx, traced)) {
+    // 已有路径，直接上色（不重新 beginPath）
+  } else {
+    const curve = markCurveOf(canvas, graph, link);
+    ctx.beginPath();
+    if (curve) {
+      ctx.moveTo(curve[0][0], curve[0][1]);
+      ctx.bezierCurveTo(curve[1][0], curve[1][1], curve[2][0], curve[2][1], curve[3][0], curve[3][1]);
+    } else {
+      const pts = markPolylineOf(graph, link);
+      if (!pts) return;
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+    }
+  }
+  // 每条线用各自的颜色：外层阴影 → 主光带 → 中心高光
+  const main = color || `${MARK_COLOR}${0.5 * alpha})`;
+  ctx.strokeStyle = `rgba(3,20,26,${0.34 * alpha})`;
+  ctx.lineWidth = 10 / scale;
+  ctx.stroke();
+  ctx.strokeStyle = main;
+  ctx.lineWidth = 6.6 / scale;
+  ctx.stroke();
+  ctx.strokeStyle = `rgba(235,252,255,${0.72 * alpha})`;
+  ctx.lineWidth = 1.6 / scale;
+  ctx.stroke();
+  strokeMarkRings(ctx, graph, link, scale, alpha, color);
+  // 2026-12-01 主人确认去掉：方向箭头有缩放 bug（离端点的距离按「线长 22%」算的图纸坐标
+  // 没跟着 scale 换算，近距离连线时箭头在屏幕上会随画布缩放明显变大/变小），问题根因已经
+  // 定位清楚，但主人想了一下觉得这功能本身也没必要，不修了，直接拿掉调用。
+  // strokeMarkArrow(canvas, ctx, graph, link, scale, alpha, color);
+}
+
+function drawMarkLayer(canvas, ctx) {
+  const graph = canvas?.graph;
+  if (!graph || !ctx) return;
+  const list = markEntriesFor(graph);
+  const probe = probeLinkFor(graph);
+  if (!list.length && !probe) return;
+  const scale = markScaleOf(canvas);
+  ctx.save();
+  try {
+    applyMarkTransform(canvas, ctx);
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    for (const item of list) {
+      strokeMarkBand(canvas, ctx, graph, item.link, scale, 1, markColorOf(item.mark?.seq, 0.5));
+    }
+    // 探针（插入时点一下闪的那个）保持固定青色，和真正标好的高亮区分开
+    if (probe) strokeMarkBand(canvas, ctx, graph, probe, scale, 0.75);
+  } finally {
+    ctx.restore();
+  }
+}
+
+function drawMarkChips(canvas, ctx) {
+  const graph = canvas?.graph;
+  if (!graph || !ctx) return;
+  const list = markEntriesFor(graph);
+  if (!list.length) return;
+  const scale = markScaleOf(canvas);
+  ctx.save();
+  try {
+    applyMarkTransform(canvas, ctx);
+    for (let i = 0; i < list.length; i++) {
+      const mid = markMidpointOf(canvas, graph, list[i].link);
+      if (!mid) continue;
+      const seq = list[i].mark?.seq;
+      ctx.beginPath();
+      ctx.arc(mid[0], mid[1], 10 / scale, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(5,28,36,0.94)";
+      ctx.fill();
+      ctx.strokeStyle = markColorOf(seq, 0.95);
+      ctx.lineWidth = 2 / scale;
+      ctx.stroke();
+      if (scale >= 0.3) {
+        ctx.fillStyle = markColorOf(seq, 0.98);
+        ctx.font = `700 ${11 / scale}px system-ui, "Microsoft YaHei", sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(String(i + 1), mid[0], mid[1]);
+      }
+    }
+  } finally {
+    ctx.restore();
+  }
+}
+
+function warnMarkDraw(err) {
+  if (warnedMarkDraw) return;
+  warnedMarkDraw = true;
+  console.warn(LOG, "高亮标注绘制出错（不影响插件其它功能）", err);
+}
+
+function patchMarkRender() {
+  let proto = null;
+  try {
+    proto = app.canvas?.constructor?.prototype ?? LG()?.LGraphCanvas?.prototype ?? null;
+  } catch (err) {
+    proto = null;
+  }
+  if (!proto) return false;
+  if (typeof proto.drawBackCanvas !== "function") {
+    console.warn(LOG, "这个前端版本没有 drawBackCanvas，右键高亮标注不可用");
+    return false;
+  }
+  if (proto.__nriMarkRenderPatched) return true;
+
+  const origBack = proto.drawBackCanvas;
+  proto.drawBackCanvas = function () {
+    /* 性能优化（2026-11-30）：没有高亮时连「录制目标」都不算。
+     * traceTargetsOf 每帧要遍历标注、算插槽坐标、建数组，
+     * 没有高亮时这些全是白费的开销。
+     *
+     * 性能优化（2026-12-01）：只在「别的插件接管了连线绘制」时才开追踪钩子。
+     * 没装连线动画类插件（纯原生绘制）时，markCurveOf/markPolylineOf 的几何
+     * 回退本来就和原生画法一致（见开发笔记 §6.16），不需要逐帧拦截整张画布
+     * 的 moveTo/lineTo/bezierCurveTo/stroke 去找「真实画出来的路径」。
+     */
+    const hasMark = (marks.length > 0 || !!markProbe) && hasCustomLinkRenderer(this);
+    const store = traceStore(this);
+    if (store) store.targets = hasMark ? traceTargetsOf(this, this.graph) : null;
+    const ret = withTrace(this, () => withHiddenPreviewLinks(this.graph, () => origBack.apply(this, arguments)));
+    try {
+      if (!this.graph?.config?.links_ontop) drawMarkLayer(this, this.bgctx);
+    } catch (err) {
+      warnMarkDraw(err);
+    }
+    return ret;
+  };
+
+  if (typeof proto.drawFrontCanvas === "function") {
+    const origFront = proto.drawFrontCanvas;
+    proto.drawFrontCanvas = function () {
+      // 同上（2026-12-01）：原生绘制时不开追踪钩子，几何回退已经够准。
+      const hasMark2 = (marks.length > 0 || !!markProbe) && hasCustomLinkRenderer(this);
+      const store = traceStore(this);
+      if (store) store.targets = hasMark2 ? traceTargetsOf(this, this.graph) : null;
+      const ret = withTrace(this, () => withHiddenPreviewLinks(this.graph, () => origFront.apply(this, arguments)));
+      try {
+        if (this.graph?.config?.links_ontop) drawMarkLayer(this, this.ctx);
+        drawMarkChips(this, this.ctx);
+        drawPreviewGhosts(this, this.ctx);
+      } catch (err) {
+        warnMarkDraw(err);
+      }
+      return ret;
+    };
+  }
+
+  proto.__nriMarkRenderPatched = true;
+  return true;
+}
+
+function buildMarkItem(graph, link) {
+  const on = isLinkMarked(graph, link);
+  return {
+    content: `🖍 ${on ? unmarkText() : markText()}`,
+    callback: () => {
+      setLinkMark(graph, link.id, !on);
     },
   };
 }
@@ -3569,13 +5382,14 @@ function patchLinkMenu() {
       return origShow.apply(this, arguments);
     }
 
-    const item = buildCutItem(graph, link);
+    const cutItem = buildCutItem(graph, link);
+    const markItem = buildMarkItem(graph, link);
     let injected = false;
     class WithCut extends Base {
       constructor(values, options) {
         if (!injected && Array.isArray(values)) {
           injected = true;
-          values = [item, null, ...values];
+          values = [cutItem, markItem, null, ...values];
         }
         super(values, options);
       }
@@ -3620,12 +5434,49 @@ app.registerExtension({
   async setup() {
     patchLegacyMenu();
     patchLinkMenu();
+    patchMarkRender();
+    addPreviewSetting();
+    addPlacementSetting();
+    globalThis.__ntPreview = {
+      on: previewSettingOn,
+      isDryRun: () => dryRunDepth > 0,
+      dryRun: dryRunWithGraph,
+      show: (plan, apply) => showPreviewBar(plan, apply),
+      placement: () => placementMode(),
+      setPlacement: (m) => setPlacementMode(m),
+      captureKept: (ids) => captureKeptPositions({ targetIds: ids }),
+      restoreKept: (l) => restoreKeptPositions(l),
+    };
 
 
     window.nri = {
       version: VERSION,
       findLinkAt: (x, y) => findLinkAt(x, y, 13 / (app.canvas?.ds?.scale || 1)),
       disconnectLink: (id) => disconnectLink(app.canvas?.graph ?? app.graph, id),
+      preview: () => previewSettingOn(),
+      setPreview: (on) => {
+        setPreviewSetting(on);
+        return previewSettingOn();
+      },
+      dryRunInsert: (nodeIds, linkId) => {
+        const g = app.graph;
+        const nodes = (nodeIds ?? []).map((id) => g?.getNodeById?.(id)).filter(Boolean);
+        const link = getLink(g, linkId);
+        if (!nodes.length || !link) return null;
+        return dryRunInsert(nodes, link, { x: 0, y: 0 });
+      },
+      highlight: (id) => {
+        const g = app.canvas?.graph ?? app.graph;
+        return toggleLinkMark(g, getLink(g, id));
+      },
+      clearHighlights: () => clearMarks(),
+      highlights: () =>
+        markEntriesFor(app.canvas?.graph ?? app.graph).map((x, i) => ({
+          n: i + 1,
+          id: x.link.id,
+          from: x.link.origin_id,
+          to: x.link.target_id,
+        })),
       arm: (node) => arm(node ? [node] : selectedNodes()),
       disarm,
       separate: (node) => separateNodes(node ? [node] : selectedNodes()),
@@ -3675,7 +5526,7 @@ app.registerExtension({
     };
 
     console.log(
-      `${LOG} v${VERSION} 已加载 — 右键节点 → 插入到连线… / 从连线中分离；右键连线 → 断开连线`
+      `${LOG} v${VERSION} 已加载 — 右键节点 → 插入到连线… / 从连线中分离；右键连线 → 断开连线 / 高亮标注`
     );
   },
 
@@ -3695,6 +5546,13 @@ app.registerExtension({
       content: menuLang() === "zh" ? "📋 复制连线情况（NodeTools排查用）" : "📋 Copy wiring (NodeTools debug)",
       callback: () => copyWiringDump(),
     });
+    const n = markCount();
+    if (n > 0) {
+      items.push({
+        content: `🧹 ${clearMarkText()}（${n}）`,
+        callback: () => clearMarks(),
+      });
+    }
     return items;
   },
 });
