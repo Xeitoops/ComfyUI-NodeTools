@@ -5397,7 +5397,7 @@ function buildMarkPortItem(graph, node, isInput, index) {
 function buildMarkItem(graph, link) {
   const on = isLinkMarked(graph, link);
   return {
-    content: `🖇️ ${on ? unmarkText() : markText()}`,
+    content: `🖍 ${on ? unmarkText() : markText()}`,
     callback: () => {
       setLinkMark(graph, link.id, !on);
     },
