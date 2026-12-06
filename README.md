@@ -20,7 +20,7 @@ I made this plugin only because I didn't want to use a pile of keyboard shortcut
 - 1.0.3:
   - Added a preview mode for "Insert into link" / "Replace node": you can freely drag the canvas and nodes during the preview
   - Added a "Highlight this link" feature (works with link animations; only tested with DDnodes links)
-  - Added a "Clear all highlights" feature
+  - Added a "Clear all highlights" feature (right-click an empty area of the canvas)
   - Added support for switch-type nodes (only tested with Impact-Pack)
 - 1.0.2: Added "Disconnect link" to the link right-click menu
 - 1.0.1: Bug fixes
