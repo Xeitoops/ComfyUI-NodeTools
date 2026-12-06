@@ -16,7 +16,7 @@ Insert / Detach / Replace.
 Written by AI.
 I made this plugin only because I didn't want to use a pile of keyboard shortcuts.
 
-- 1.0.4: Added a "Highlight all links on this port" feature (right-click a port; supports one-to-many outputs)
+- 1.0.4: Added a "Highlight all links on this port" feature (right-click a port)
 - 1.0.3:
   - Added a preview mode for "Insert into link" / "Replace node": you can freely drag the canvas and nodes during the preview
   - Added a "Highlight this link" feature (works with link animations; only tested with DDnodes links)
