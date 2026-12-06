@@ -3,7 +3,7 @@
 import { app } from "../../scripts/app.js";
 
 const EXT_NAME = "ComfyUI.NodeInserter";
-const VERSION = "1.2.8";
+const VERSION = "1.2.9";
 const LOG = "[NodeInserter]";
 
 
@@ -3894,8 +3894,8 @@ let newMenuApiUsed = false;
 
 
 const MENU_I18N = {
-  zh: { insert: "插入到连线", sep: "从连线中分离", cut: "断开连线", mark: "高亮这条线", unmark: "取消高亮", clear: "清除全部高亮" },
-  en: { insert: "Insert into link", sep: "Detach from link", cut: "Disconnect link", mark: "Highlight this link", unmark: "Remove highlight", clear: "Clear all highlights" },
+  zh: { insert: "插入到连线", sep: "从连线中分离", cut: "断开连线", mark: "高亮这条线", unmark: "取消高亮", clear: "清除全部高亮", markPort: "高亮这个端口的所有连线", unmarkPort: "取消这个端口的所有高亮" },
+  en: { insert: "Insert into link", sep: "Detach from link", cut: "Disconnect link", mark: "Highlight this link", unmark: "Remove highlight", clear: "Clear all highlights", markPort: "Highlight all links on this port", unmarkPort: "Remove highlight from this port's links" },
 };
 
 function menuLang() {
@@ -3944,6 +3944,14 @@ function unmarkText() {
 
 function clearMarkText() {
   return MENU_I18N[menuLang()].clear;
+}
+
+function markPortText(n) {
+  return `${MENU_I18N[menuLang()].markPort}（${n}）`;
+}
+
+function unmarkPortText(n) {
+  return `${MENU_I18N[menuLang()].unmarkPort}（${n}）`;
 }
 
 
@@ -5340,6 +5348,52 @@ function patchMarkRender() {
   return true;
 }
 
+// 2026-12-06 新增：右键一个端口（不是连线本身），高亮这个端口身上全部的连线。
+// 输入端口最多1条线（.link），输出端口可能一拖多（.links 数组）。
+function linkIdsOfSlot(node, isInput, index) {
+  const slot = (isInput ? node?.inputs : node?.outputs)?.[index];
+  if (!slot) return [];
+  if (isInput) return slot.link !== null && slot.link !== undefined ? [slot.link] : [];
+  return Array.isArray(slot.links) ? slot.links.filter((id) => id !== null && id !== undefined) : [];
+}
+
+// 真机验证过：node.getSlotInPosition(x, y) 命中输入槡位时返回 { input, slot, link_pos }，
+// 命中输出槡位时返回 { output, slot, link_pos }；slot 字段就是槡位序号，不用自己再找一遍。
+function slotUnderPointer(node, x, y) {
+  if (!node || typeof node.getSlotInPosition !== "function" || !isFinite(x) || !isFinite(y)) return null;
+  let hit = null;
+  try {
+    hit = node.getSlotInPosition(x, y);
+  } catch (err) {
+    return null;
+  }
+  if (!hit) return null;
+  if (hit.input) {
+    const idx = hit.slot ?? node.inputs?.indexOf(hit.input);
+    return idx !== null && idx !== undefined && idx >= 0 ? { isInput: true, index: idx } : null;
+  }
+  if (hit.output) {
+    const idx = hit.slot ?? node.outputs?.indexOf(hit.output);
+    return idx !== null && idx !== undefined && idx >= 0 ? { isInput: false, index: idx } : null;
+  }
+  return null;
+}
+
+// 没有连线的空端口不出这个菜单项——真机验证过，这跟原生「重命名槡位」单独出现、不混入
+// 「断开连线」是一致的行为，不显示比显示一个"高亮0条线"的空按钮更合理。
+function buildMarkPortItem(graph, node, isInput, index) {
+  const ids = linkIdsOfSlot(node, isInput, index);
+  const links = ids.map((id) => getLink(graph, id)).filter(Boolean);
+  if (!links.length) return null;
+  const allOn = links.every((l) => isLinkMarked(graph, l));
+  return {
+    content: `🖇️ ${allOn ? unmarkPortText(links.length) : markPortText(links.length)}`,
+    callback: () => {
+      for (const l of links) setLinkMark(graph, l.id, !allOn);
+    },
+  };
+}
+
 function buildMarkItem(graph, link) {
   const on = isLinkMarked(graph, link);
   return {
@@ -5408,6 +5462,7 @@ function patchLinkMenu() {
   };
 
   const origCtx = proto.processContextMenu;
+  let warnedPortMenu = false;
   proto.processContextMenu = function (node, event) {
     if (!node && event && !this.read_only) {
       let link = null;
@@ -5419,6 +5474,47 @@ function patchLinkMenu() {
       if (link) {
         this.showLinkMenu(link, event, link);
         return;
+      }
+    }
+    // 2026-12-06 新增：右键落在一个端口上时（node 非空、原生自带「断开连线/重命名槡位」
+    // 这个小菜单），把「高亮这个端口的所有连线」插进去。用和连线右键菜单一样的
+    // ContextMenu 临时替身手法——真机验证过原生这个小菜单内部也是 new LiteGraph.ContextMenu
+    // 构造出来的，同样的手法适用。空端口（没有连线）不插这一条，和原生「重命名槡位」单独
+    // 出现、不混入「断开连线」的行为保持一致。
+    if (node && event && !this.read_only) {
+      let slotHit = null;
+      try {
+        slotHit = slotUnderPointer(node, event.canvasX, event.canvasY);
+      } catch (err) {
+        slotHit = null;
+      }
+      if (slotHit) {
+        const graph = this.graph ?? app.graph;
+        const portItem = buildMarkPortItem(graph, node, slotHit.isInput, slotHit.index);
+        const L = liveLG();
+        const Base = L?.ContextMenu;
+        if (portItem && typeof Base === "function") {
+          let injected = false;
+          class WithPortMark extends Base {
+            constructor(values, options) {
+              if (!injected && Array.isArray(values)) {
+                injected = true;
+                values = [portItem, null, ...values];
+              }
+              super(values, options);
+            }
+          }
+          L.ContextMenu = WithPortMark;
+          try {
+            return origCtx.apply(this, arguments);
+          } finally {
+            L.ContextMenu = Base;
+            if (!injected && !warnedPortMenu) {
+              warnedPortMenu = true;
+              console.warn(LOG, "端口菜单没走 LiteGraph.ContextMenu，「高亮这个端口的所有连线」没加上（前端可能改了实现）");
+            }
+          }
+        }
       }
     }
     return origCtx.apply(this, arguments);

@@ -6,12 +6,17 @@
 
 <img src="docs/link-menu-en.png" width="111">
 
+<img src="docs/mark-link-en.png" width="117">
+
+<img src="docs/mark-port-en.png" width="208">
+
 Select a node, then right-click.
 Multiple selection is supported.
 Insert / Detach / Replace.
 Written by AI.
 I made this plugin only because I didn't want to use a pile of keyboard shortcuts.
 
+- 1.0.4: Added a "Highlight all links on this port" feature (right-click a port; supports one-to-many outputs)
 - 1.0.3:
   - Added a preview mode for "Insert into link" / "Replace node": you can freely drag the canvas and nodes during the preview
   - Added a "Highlight this link" feature (works with link animations; only tested with DDnodes links)
@@ -39,7 +44,7 @@ Then restart ComfyUI and reload the browser tab (Ctrl+F5 for a hard reload).
 
 ## Requirements
 
-Developed and tested on ComfyUI 0.47.1 with frontend 1.59.15. Other versions untested.
+Developed and tested on ComfyUI 0.47.3 with frontend 1.59.15. Other versions untested.
 
 ## Plans
 
