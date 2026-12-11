@@ -69,8 +69,7 @@ function toast(severity, summary, detail, life = 6000) {
       return;
     }
   } catch (err) {
-    /* ignore */
-  }
+      }
   const fn = severity === "error" ? console.error : console.log;
   fn(LOG, summary, detail ?? "");
 }
@@ -93,8 +92,7 @@ function piniaOf() {
     const p = vueApp?.config?.globalProperties?.$pinia;
     if (p?._s?.get) piniaCache = p;
   } catch (err) {
-    /* ignore */
-  }
+      }
   return piniaCache;
 }
 
@@ -123,20 +121,17 @@ function beginChange() {
   try {
     app.graph?.beforeChange?.();
   } catch (err) {
-    /* ignore */
-  }
+      }
 
   try {
     app.canvas?.emitBeforeChange?.();
   } catch (err) {
-    /* ignore */
-  }
+      }
 
   try {
     changeTracker()?.beforeChange?.();
   } catch (err) {
-    /* ignore */
-  }
+      }
 }
 
 function endChange() {
@@ -148,13 +143,11 @@ function endChange() {
   try {
     app.graph?.afterChange?.();
   } catch (err) {
-    /* ignore */
-  }
+      }
   try {
     app.canvas?.emitAfterChange?.();
   } catch (err) {
-    /* ignore */
-  }
+      }
 
   const t = changeTracker();
   if (t) {
@@ -162,8 +155,7 @@ function endChange() {
     try {
       t.afterChange?.();
     } catch (err) {
-      /* ignore */
-    }
+          }
 
 
     if (t.changeCount !== 0) {
@@ -176,15 +168,13 @@ function endChange() {
     try {
       t.captureCanvasState?.();
     } catch (err) {
-      /* ignore */
-    }
+          }
   } else {
 
     try {
       window.dispatchEvent(new MouseEvent("mouseup"));
     } catch (err) {
-      /* ignore */
-    }
+          }
   }
 }
 
@@ -199,14 +189,12 @@ function commitUndo() {
       t.captureCanvasState();
       return true;
     } catch (err) {
-      /* ignore */
-    }
+          }
   }
   try {
     window.dispatchEvent(new MouseEvent("mouseup"));
   } catch (err) {
-    /* ignore */
-  }
+      }
   return false;
 }
 
@@ -270,24 +258,18 @@ function slotPos(node, index, isInput) {
       if (p && isFinite(p[0]) && isFinite(p[1])) return [p[0], p[1]];
     }
   } catch (err) {
-    /* ignore */
-  }
+      }
   try {
     const p = isInput ? node.getInputPos?.(index) : node.getOutputPos?.(index);
     if (p && isFinite(p[0]) && isFinite(p[1])) return [p[0], p[1]];
   } catch (err) {
-    /* ignore */
-  }
+      }
 
   const w = node.size?.[0] ?? 200;
   const h = node.size?.[1] ?? 100;
   return isInput ? [node.pos[0], node.pos[1] + h * 0.5] : [node.pos[0] + w, node.pos[1] + h * 0.5];
 }
 
-// 2026-12-03 新增：量一个节点身上"连续数字命名"槡位（如 input1/input2/input3）相邻两个的
-// 真实像素间距。只挑数字编号的槡位，跳开 select/sel_mode 这类没连线时会折叠挤在同一行、
-// 量出来会是0的特殊槡位。从后往前扫，第一个量到的非零间距就是答案——同一个节点内这个值
-// 处处一致（真机验证过），不用求平均。量不出来（数字编号槡位少于2个）返回 null。
 function measureNumberedSlotGap(node, isInput) {
   const slots = (isInput ? node?.inputs : node?.outputs) ?? [];
   const numbered = [];
@@ -308,24 +290,6 @@ function measureNumberedSlotGap(node, isInput) {
   return null;
 }
 
-// 预览空跑时，新节点槡位数量跟不上要连的线（切换类节点天生如此），要连的槡位序号会
-// 超出节点"此刻真实"的槡位数组长度。这种情况下，不能直接用 slotPos（它对不存在的槡位
-// 会退化到节点左上角，画出来的线全挤在一起）。这里改成：先量出真实的行高——优先在节点
-// 自己身上量（如果它已有≥2个数字编号槡位），量不出来就换 refNode（比如替换场景里的旧
-// 节点）身上量——再从节点"此刻最后一个真实槡位"的位置，按这个行高一行行往下推算。
-// 序号在真实槡位数组范围内的，原样用 slotPos，一个像素都不改——对普通节点零影响。
-// 2026-12-03 真机验证过一个坑：基准点不能直接用"数组字面最后一项"——新节点刚创建时
-// 最后一项常常是 select/sel_mode 这类没连线会和前一行折叠共享Y坐标的特殊槡位，拿它当
-// 基准会少算一整行（实测：sel_mode 和 select 共享 Y=794，之后第一个新长出的 input2
-// 真实 Y 是834，如果拿 sel_mode(794) 当基准+1行只会算出814，差了一行）。改成找"最后
-// 一个数字编号槡位"（input1，真实 Y=814）当基准，用"这是数组末尾新长出来的第几个"当
-// 步数——因为新槡位永远严格追加在数组最末尾，这个步数和真实的行数增量完全对应，不受
-// 中间夹着的特殊槡位影响。
-// 2026-12-03 晚，主人指出：继续在这里较劲"怎么精确预测节点未来会长成什么样"（折叠行、
-// 节点边缘留白……）是个无底洞，真实渲染细节猜不完、猜一个漏一个。改变思路：不再追求
-// "位置算准"，只要保证"重合时人能看出这是两个点"——真正的防重合交给画线时的碰撞检测
-// 和错开逻辑（见 resolveCollidingEndpoints），这个函数只负责给出一个合理的、不纠结
-// 每种特殊布局的基础估算位置。
 function estimateSlotPos(node, index, isInput, refNode) {
   const slots = (isInput ? node?.inputs : node?.outputs) ?? [];
   if (index < slots.length) return slotPos(node, index, isInput);
@@ -338,7 +302,7 @@ function estimateSlotPos(node, index, isInput, refNode) {
   });
   const anchorIdx = numberedIdx.length ? numberedIdx[numberedIdx.length - 1] : slots.length - 1;
   const anchorPos = slotPos(node, anchorIdx, isInput);
-  const growthStep = index - slots.length + 1; // 这是追加在数组末尾的第几个新槡位
+  const growthStep = index - slots.length + 1; 
   return [anchorPos[0], anchorPos[1] + gap * growthStep];
 }
 
@@ -564,8 +528,7 @@ function inputSlotLinkAt(graph, node, x, y) {
       return null;
     }
   } catch (err) {
-    /* ignore */
-  }
+      }
 
   let best = null;
   let bestD = 16;
@@ -648,8 +611,7 @@ function ensureSize(node) {
       if (Array.isArray(sz) && sz[0] > 0) node.size = [sz[0], sz[1]];
     }
   } catch (err) {
-    /* ignore */
-  }
+      }
 }
 
 
@@ -666,8 +628,7 @@ function shiftDownstream(graph, start, dx) {
       n.setDirtyCanvas?.(true, true);
       moved++;
     } catch (err) {
-      /* ignore */
-    }
+          }
     for (const out of n.outputs ?? []) {
       for (const lid of out.links ?? []) {
         const l = getLink(graph, lid);
@@ -986,8 +947,7 @@ function insertNodeIntoLink(node, link, opts = {}) {
       try {
         target.disconnectInput(link.target_slot);
       } catch (err) {
-        /* ignore */
-      }
+              }
     }
 
 
@@ -1096,8 +1056,7 @@ function insertNodeIntoLink(node, link, opts = {}) {
       try {
         if (app.canvas) app.canvas.selected_nodes = { [node.id]: node };
       } catch (err2) {
-        /* ignore */
-      }
+              }
     }
 
     const bits = [];
@@ -1439,8 +1398,7 @@ function rerouteThroughNode(node, item) {
       try {
         node.disconnectInput(inIdx);
       } catch (err) {
-        /* ignore */
-      }
+              }
     }
     safeConnect(origin, link.origin_slot, target, link.target_slot, link.parentId ?? null);
     return false;
@@ -1785,14 +1743,12 @@ function spliceIntoExistingLines(node, graph, res) {
       try {
         d.disconnectInput(si);
       } catch (err) {
-        /* ignore */
-      }
+              }
       if (dropAt >= 0) {
         try {
           node.disconnectInput(inIdx);
         } catch (err) {
-          /* ignore */
-        }
+                  }
         res.pairs.splice(dropAt, 1);
         res.added = Math.max(0, res.added - 1);
       }
@@ -1809,8 +1765,7 @@ function spliceIntoExistingLines(node, graph, res) {
         try {
           node.disconnectInput(inIdx);
         } catch (err) {
-          /* ignore */
-        }
+                  }
         backtrack();
         restoreDropped();
         continue;
@@ -1941,8 +1896,7 @@ function feedEmptyInputs(node, graph, opts = {}) {
         try {
           t.disconnectInput(ti);
         } catch (err) {
-          /* ignore */
-        }
+                  }
         const l2 = safeConnect(node, outIdx, t, ti, null);
         if (l2) {
           rewired++;
@@ -2131,8 +2085,7 @@ function applyChainExtras(items) {
             if (typeof graph.removeLink === "function") graph.removeLink(l.id);
             else target.disconnectInput(l.target_slot);
           } catch (err) {
-            /* ignore */
-          }
+                      }
           const nl = safeConnect(it.last, it.outIdx, target, l.target_slot, null);
           if (nl) ok++;
           else if (origin) safeConnect(origin, l.origin_slot, target, l.target_slot, null);
@@ -2183,7 +2136,7 @@ function findOutLink(node, outIdx, targetId, targetSlot) {
 
 
 const ASK_ID = "nri-ask";
-let askBar = null; // { root, onKey, onOutside }
+let askBar = null; 
 
 function closeAsk() {
   if (!askBar) return;
@@ -2193,13 +2146,11 @@ function closeAsk() {
     window.removeEventListener("keydown", onKey, true);
     document.removeEventListener("pointerdown", onOutside, true);
   } catch (err) {
-    /* ignore */
-  }
+      }
   try {
     root?.remove();
   } catch (err) {
-    /* ignore */
-  }
+      }
 }
 
 
@@ -2417,8 +2368,7 @@ function separateNode(node) {
   try {
     app.canvas?.selectNode?.(node, false);
   } catch (err) {
-    /* ignore */
-  }
+      }
 
   if (res.failed) {
     toast(
@@ -2864,7 +2814,7 @@ function escapeHtml(str) {
 
 
 
-let armed = null; // { nodes, el, onDown, onMove, onKey }
+let armed = null; 
 
 function showArmedBar(nodes) {
   document.getElementById(BAR_ID)?.remove();
@@ -2908,13 +2858,11 @@ function disarm() {
     window.removeEventListener("pointermove", onMove, true);
     window.removeEventListener("keydown", onKey, true);
   } catch (err) {
-    /* ignore */
-  }
+      }
   try {
     if (el) el.style.cursor = "";
   } catch (err) {
-    /* ignore */
-  }
+      }
 
   setLinkHighlight(null);
   document.getElementById(BAR_ID)?.remove();
@@ -3018,8 +2966,7 @@ function arm(nodes) {
   try {
     el.style.cursor = "crosshair";
   } catch (err) {
-    /* ignore */
-  }
+      }
 
   armed = { nodes: list, el, onDown, onMove, onKey };
   showArmedBar(list);
@@ -3152,8 +3099,6 @@ const PREVIEW_BAR_ID = "nri-preview";
 
 let dryRunDepth = 0;
 let previewGhost = null;
-// 预览期间「要断开」的真线 id。画图时让渲染器暂时看不见这几条（见 withHiddenPreviewLinks），
-// 不改任何节点 / 连线对象，也不写颜色。
 let previewHiddenIds = null;
 let previewKeys = null;
 let previewBarRect = null;
@@ -3175,13 +3120,11 @@ function setPreviewSetting(on) {
   try {
     app.ui?.settings?.setSettingValue?.(PREVIEW_SETTING, !!on);
   } catch (err) {
-    /* ignore */
-  }
+      }
   try {
     app.ui?.settings?.setSettingValue?.("NodeTools.PreviewBeforeApply", !!on);
   } catch (err) {
-    /* ignore */
-  }
+      }
 }
 
 function addPreviewSetting() {
@@ -3197,8 +3140,7 @@ function addPreviewSetting() {
       tooltip: "点完插入/替换先只显示连线变化（半透明），点「确定」才真正改图。",
     });
   } catch (err) {
-    /* ignore */
-  }
+      }
 }
 
 function plainSlot(slot, forOutput) {
@@ -3373,8 +3315,7 @@ function swapGraphPointer(shadow) {
       prev.canvasOk = true;
     }
   } catch (err) {
-    /* ignore */
-  }
+      }
   return prev;
 }
 
@@ -3383,13 +3324,11 @@ function swapGraphPointerBack(prev) {
   try {
     delete app.graph;
   } catch (err) {
-    /* ignore */
-  }
+      }
   try {
     if (app.canvas && prev.canvasOk) app.canvas.graph = prev.canvasGraph;
   } catch (err) {
-    /* ignore */
-  }
+      }
 }
 
 function linkMapOf(graph) {
@@ -3456,8 +3395,7 @@ function ghostLabel(gh) {
 }
 
 function placePreviewBarInitially(bar) {
-  // 用 left/top 锚定左上角：这样 resize 时只有右下角在动，不会从中心往两边扩。
-  const w = bar.offsetWidth || 460;
+    const w = bar.offsetWidth || 460;
   const h = bar.offsetHeight || 200;
   let left;
   let top;
@@ -3532,8 +3470,7 @@ function placementMode() {
     const v = app.ui?.settings?.getSettingValue?.(PLACEMENT_SETTING);
     if (v === "preview" || v === "default") return v;
   } catch (err) {
-    /* ignore */
-  }
+      }
   return "default";
 }
 
@@ -3542,8 +3479,7 @@ function setPlacementMode(mode) {
   try {
     app.ui?.settings?.setSettingValue?.(PLACEMENT_SETTING, v);
   } catch (err) {
-    /* ignore */
-  }
+      }
   return v;
 }
 
@@ -3564,17 +3500,13 @@ function addPlacementSetting() {
       tooltip: "默认位置：确定后插件把节点摆到它算好的地方；预览图位置：保留你在预览时拖到的位置。",
     });
   } catch (err) {
-    /* ignore */
-  }
+      }
 }
 
 function showPreviewBar(plan, apply) {
   closePreviewBar();
   ensureStyle();
-  // gapRefId：切换类节点替换时，新节点刚创建槡位不够，这里记一下"参照节点"（旧节点）的
-  // id，画线时如果新节点自己量不出行高，就换这个参照节点身上量。普通插入场景没有这个字段，
-  // 自然是 undefined，不影响原有行为。
-  previewGhost = { add: plan.add, del: plan.del, gapRefId: plan.gapRefId ?? null };
+        previewGhost = { add: plan.add, del: plan.del, gapRefId: plan.gapRefId ?? null };
   previewHiddenIds = new Set(plan.del.map((gh) => gh.id));
   for (const gh of plan.del) gh.color = originalLinkColor(gh);
 
@@ -3645,8 +3577,6 @@ function showPreviewBar(plan, apply) {
   app.canvas?.setDirty?.(true, true);
 }
 
-// 要断开的线在真图上本来是什么颜色：优先线自己的颜色，其次按类型的默认色。
-// 和前端原生取色顺序一致（线颜色 → 类型色 → 默认色），不依赖任何连线插件。
 function originalLinkColor(gh) {
   const canvas = app.canvas;
   const link = getLink(app.graph, gh.id);
@@ -3661,9 +3591,6 @@ function originalLinkColor(gh) {
   );
 }
 
-// 画图期间让渲染器「看不见」要断开的那几条线。
-// 只是把 graph.links 换成一个过滤视图（Proxy，其余属性原样透传），同步调用结束后立刻换回。
-// 不改节点、不改连线、不写 store；原生渲染和自绘画线的插件都走 graph.links，所以两边都生效。
 function withHiddenPreviewLinks(graph, fn) {
   const real = app.graph === graph ? graph?.links : null;
   if (!previewHiddenIds || !previewHiddenIds.size || !real || typeof real.get !== "function") return fn();
@@ -3705,8 +3632,7 @@ function withHiddenPreviewLinks(graph, fn) {
       }
     },
     ownKeys(target) {
-      // 不可配置的自身属性必须保留（Proxy 不变量），否则整帧绘制都会抛错。
-      return Reflect.ownKeys(target).filter((k) => {
+            return Reflect.ownKeys(target).filter((k) => {
         if (typeof k !== "string" || keep(k)) return true;
         const d = Reflect.getOwnPropertyDescriptor(target, k);
         return !d || d.configurable === false;
@@ -3731,8 +3657,7 @@ function closePreviewBar() {
     try {
       window.removeEventListener("keydown", previewKeys, true);
     } catch (err) {
-      /* ignore */
-    }
+          }
     previewKeys = null;
   }
   document.getElementById(PREVIEW_BAR_ID)?.remove();
@@ -3790,19 +3715,9 @@ function restoreKeptPositions(list) {
   app.canvas?.setDirty?.(true, true);
 }
 
-// 2026-12-03 晚新增：预览里两条"身份不同"的线（不同的节点+槡位组合），估算/真实位置算出来
-// 挨得太近甚至重合时，人眼会误以为是"一个端口接了两条线"的错误显示（真机截图证实过这个
-// 误导效果）。不再去纠结"怎么精确预测节点未来会长成什么样子"去避免这种重合——折叠行、
-// 节点边缘留白之类的真实渲染细节太多，越猜越容易漏、越容易在下一个场景里踩新坑。改成
-// 事后检测：画线前，把这一批线的端点按"同一侧（源端/目标端）+ 同一个节点"分组，组内两两
-// 比较——如果两个点挨得非常近，且它们的槡位身份不同，就判定成"必须拆开看清楚"的误判场景，
-// 把两个点沿竖直方向各自错开一点，让画面上能看出这里有两个独立的点。如果槡位身份相同
-// （比如一个输出口合法地拖给好几个下游，一拖多），说明这些点本来就该重合在真实的同一个
-// 点上，不碰——这才是关键：判断依据是"身份是否相同"，不是单纯"离得近不近"，这样不会
-// 误伤一拖多这种本来正确的画法。
 function resolveCollidingEndpoints(items, scale) {
-  const COLLIDE_SCREEN_PX = 6; // 判定"挨得太近"的门槛（屏幕像素，不受缩放影响）
-  const NUDGE_SCREEN_PX = 5; // 错开的距离（屏幕像素，不受缩放影响）
+  const COLLIDE_SCREEN_PX = 6; 
+  const NUDGE_SCREEN_PX = 5; 
   const collideDist = COLLIDE_SCREEN_PX / scale;
   const nudgeDist = NUDGE_SCREEN_PX / scale;
   const groups = new Map();
@@ -3816,7 +3731,7 @@ function resolveCollidingEndpoints(items, scale) {
       for (let j = i + 1; j < list.length; j++) {
         const a = list[i];
         const b = list[j];
-        if (a.slot === b.slot) continue; // 同一身份（一拖多等合法场景），不碰
+        if (a.slot === b.slot) continue; 
         const dx = a.point[0] - b.point[0];
         const dy = a.point[1] - b.point[1];
         if (Math.hypot(dx, dy) >= collideDist) continue;
@@ -3834,9 +3749,7 @@ function drawPreviewGhosts(canvas, ctx) {
   const scale = markScaleOf(canvas);
   const gapRef = previewGhost.gapRefId != null ? graph.getNodeById?.(previewGhost.gapRefId) : null;
 
-  // 先把所有线（断开+新增）的端点算好，再统一跑一遍"挨得太近但身份不同就错开"，最后才画线
-  // ——这样碰撞检测能看到这一批全部的线，不受画的先后顺序影响。
-  const entries = [];
+      const entries = [];
   const allGhosts = [
     ...previewGhost.del.map((gh) => ({ gh, isAdd: false })),
     ...previewGhost.add.map((gh) => ({ gh, isAdd: true })),
@@ -3845,9 +3758,7 @@ function drawPreviewGhosts(canvas, ctx) {
     const a = graph.getNodeById?.(gh.origin);
     const b = graph.getNodeById?.(gh.target);
     if (!a || !b) continue;
-    // 槡位序号超出节点"此刻真实"数组长度时（切换类新节点槡位还没长够），用估算位置
-    // 代替直接 slotPos（否则会退化到节点左上角，画出来的线全挤在一起）。
-    const s = gh.originSlot >= 0 ? estimateSlotPos(a, gh.originSlot, false, gapRef) : null;
+            const s = gh.originSlot >= 0 ? estimateSlotPos(a, gh.originSlot, false, gapRef) : null;
     const t = gh.targetSlot >= 0 ? estimateSlotPos(b, gh.targetSlot, true, gapRef) : null;
     if (!s || !t) continue;
     entries.push({ gh, isAdd, s, t });
@@ -3862,8 +3773,7 @@ function drawPreviewGhosts(canvas, ctx) {
     applyMarkTransform(canvas, ctx);
     ctx.lineJoin = "round";
     ctx.lineCap = "round";
-    // 画的顺序保持和之前一样：先画要断开的虚线（真线已被跳过不画），再画新增的实线。
-    for (const e of entries) {
+        for (const e of entries) {
       const { s, t, isAdd, gh } = e;
       const dist = Math.hypot(t[0] - s[0], t[1] - s[1]);
       const off = Math.max(30, dist * 0.25);
@@ -3877,8 +3787,7 @@ function drawPreviewGhosts(canvas, ctx) {
         ctx.stroke();
         continue;
       }
-      // 要断开的线：真线在绘制期间被跳过（withHiddenPreviewLinks），这里用原色画一条虚线代表它
-      ctx.setLineDash([7 / scale, 6 / scale]);
+            ctx.setLineDash([7 / scale, 6 / scale]);
       ctx.strokeStyle = gh.color || "rgba(255,120,120,0.85)";
       ctx.globalAlpha = 0.9;
       ctx.lineWidth = 1.8 / scale;
@@ -3954,10 +3863,6 @@ function unmarkPortText(n) {
   return `${MENU_I18N[menuLang()].unmarkPort}（${n}）`;
 }
 
-/**
- * 2026-12-09 新增：整节点「所有输入 / 所有输出」连线的菜单文案。
- * 和 markPortText 一样的写法（后面带条数），风格统一。
- */
 function markAllInText(n) {
   return `${MENU_I18N[menuLang()].markAllIn}（${n}）`;
 }
@@ -4244,10 +4149,6 @@ function tr(text) {
 
 const ANCHOR_RE = /刷新节点|重新加载节点|Reload\s*Node|Refresh\s*Node/i;
 
-/**
- * ★ 2026-12-09：识别「高亮所有输入/输出端连线」菜单项（含已高亮后的「取消…」文案）。
- * 中英文都覆盖，且都带条数（如「高亮所有输入端连线（2）」），所以用前缀匹配不用全等。
- */
 const MARK_ALL_RE = [
   /高亮所有输入端连线/,
   /取消所有输入端高亮/,
@@ -4300,26 +4201,7 @@ function moveNearAnchor() {
       ANCHOR_RE.test(entryText(el))
   );
 
-  /**
-   * ★ 2026-12-09：把「高亮所有输入/输出端连线」也一起挪过来。
-   *
-   * 为什么需要这一步（踩了三轮的坑，最后靠抓 ContextMenu 入参才查清）：
-   *
-   *   · 传给 ContextMenu 的数组里，几项本来是**挨着**的。
-   *   · 但 moveNearAnchor 只把「插入」挪到锚点后面、再把「分离」接在它后面，
-   *     **完全没管高亮项** → 高亮留在原地（DOM 第 41 位），
-   *     和「插入/分离」（DOM 第 7/8 位）隔了 34 项。
-   *
-   * 所以这里在建完「插入 → 分离」之后，把高亮项按原顺序接到「分离」后面，
-   * 三/四项连成一组。
-   *
-   * ★ 2026-12-09 追加（主人：「为什么中间还有条线隔着？」）：
-   *   原来这里还会把高亮项前面那根分隔线一起搬过来，导致「分离」和「高亮输入」之间
-   *   多出一条线。主人要它们**连在一起**，所以这段**不再搬分隔线**。
-   *
-   * 判据用文案前缀匹配，不依赖具体条数（条数是动态的）。
-   */
-  const isMarkAllEntry = (el) => {
+    const isMarkAllEntry = (el) => {
     const t = entryText(el);
     return MARK_ALL_RE.some((re) => re.test(t));
   };
@@ -4334,8 +4216,7 @@ function moveNearAnchor() {
       if (sep) parent.insertBefore(sep, ours.nextElementSibling);
     }
 
-    // 把高亮项按原顺序接到「分离」后面（不带分隔线，主人要求连成一块）
-    if (markEntries.length) {
+        if (markEntries.length) {
       let cursor = sep && sep.parentElement === parent ? sep : ours;
       for (const el of markEntries) {
         parent.insertBefore(el, cursor.nextElementSibling);
@@ -4413,23 +4294,7 @@ function buildSeparateItem(contextNode) {
   };
 }
 
-/* ── 2026-12-09 新增：节点右键 → 高亮该节点「所有输入 / 所有输出」端口的连线 ──
- *
- * 主人原话：「点击节点，右键后，出现 高亮所有输入端连线 和 高亮所有输出端连线 的功能？
- *            位置放到 nodetools 那块的最下面」
- *
- * 与已有的「高亮这个端口的所有连线」（buildMarkPortItem）的区别：
- *   那个要求鼠标精确落在某个端口上；这两个是**整节点**级别，
- *   把这个节点所有输入端口（或所有输出端口）身上的线一次性全标记。
- *
- * 复用的现成东西（不新造轮子、不动高亮渲染）：
- *   · linkIdsOfSlot(node, isInput, index) —— 取单个端口的全部连线 id
- *   · getLink / isLinkMarked / setLinkMark —— 标记的读写与上限（MARK_LIMIT）
- *   · markText / unmarkText            —— 已有的中英文文案
- * 所以和现有「高亮这条线」完全共用同一套标记数据，互不干扰。
- */
 
-/** 把这个节点某一方向（输入/输出）所有端口上的连线 id 收集起来（去重） */
 function allLinkIdsOfNode(node, isInput) {
   const slots = (isInput ? node?.inputs : node?.outputs) ?? [];
   const seen = new Set();
@@ -4444,18 +4309,6 @@ function allLinkIdsOfNode(node, isInput) {
   return ids;
 }
 
-/**
- * 生成「高亮所有输入/输出端连线」菜单项。
- * 按主人 2026-12-09 的两个决定：
- *   · 一条线都没有 → 返回 null（不出这一项，不显示空按钮）
- *   · 这些线已经全部高亮 → 文案变成「取消高亮」，点一下全部取消
- *
- * ★ 文案单独建词条，不要拿 markText() 硬拼。
- *   现有 markText() 是「高亮这条线」/「Highlight this link」，
- *   拼成「高亮这条线（输入 3 条）」读起来不通（这条 vs 所有）。
- *   所以 MENU_I18N 里新加 markAllIn / markAllOut / unmarkAllIn / unmarkAllOut 四条，
- *   和现有 markPort / unmarkPort 词条并列，风格保持一致。
- */
 function buildMarkAllPortsItem(contextNode, isInput) {
   if (!contextNode) return null;
   const graph = app.canvas?.graph ?? app.graph;
@@ -4474,28 +4327,7 @@ function buildMarkAllPortsItem(contextNode, isInput) {
 
   return {
     content: `🖇️ ${text}`,
-    /**
-     * ★★ 2026-12-09：**必须给固定 key**，否则菜单项会被排到最底部 ★★
-     *
-     * 这个前端有「新老菜单兼容层」 LegacyMenuCompat.extractLegacyItems
-     * （源码 app-HcIpDeC-.js），它靠 content 字符串做去重：
-     *     let createItemKey = e => [e.content ?? '', e.title ?? '', e.className ?? '',
-     *                               e.property ?? '', e.type ?? ''].join('|');
-     * 它先调原始 getNodeMenuOptions 拿 i，再调包装后的拿 l，
-     * 最后 `d = l.filter(项 => !i里有同key的项)` 才算"扩展新增的项"，插进 NodeTools 区块。
-     *
-     * 问题：我的 content 里带**动态条数**「（2）」。
-     * 两次调用之间如果条数算出来不一样（或某次拿不到图），key 就对不上，
-     * 于是被判定"不是新增项" → 留在原位 → 跑到菜单最底部（实测第 43 位）。
-     *
-     * 复现与修复：
-     *   · content 带动态数字时 → 第 43 位（菜单底部，和 NodeTools 隔了 36 项）
-     *   · 用固定 key 后 → 紧跟在「从连线中分离」后面
-     *
-     * 所以这里显式给 `type` 一个**固定值**（上面 key 的第 5 个字段），
-     * 让去重 key 恒定，与条数无关。
-     */
-    type: allOn ? "ltMarkAllIn_on" : "ltMarkAllIn_off",
+        type: allOn ? "ltMarkAllIn_on" : "ltMarkAllIn_off",
     callback: () => {
       for (const l of links) setLinkMark(graph, l.id, !allOn);
     },
@@ -4698,16 +4530,8 @@ function buildCutItem(graph, link) {
 }
 
 const MARK_LIMIT = 60;
-// 探针（插入模式里临时闪的那个）仍用固定青色：它是"临时"的，应该和真正标好的高亮区分开。
 const MARK_COLOR = "rgba(34,224,255,";
 
-/** 每条高亮线各自的颜色（主人 2026-11-29：原来全都一个颜色，要各自不一样，且「完全放开」）
- *
- * 做法：色相 = seq × 黄金角(137.508°) mod 360。
- * 用黄金角而不是固定小色板，是因为**条数不限**、且相邻两条的色相总是差得最开；
- * 固定色板到第 N+1 条就会和第一条撞色。
- * 饱和度/亮度固定偏高，保证在深色画布上看得清。
- */
 function markHueOf(seq) {
   return ((Number(seq) || 0) * 137.508) % 360;
 }
@@ -4795,10 +4619,7 @@ function setLinkMark(graph, linkId, on) {
         seq: ++markSeq,
       });
       if (marks.length > MARK_LIMIT) {
-        // 2026-12-01 修复：原来 marks.shift() 淘汰的是"全局最老"的一条，
-        // 会误删别的子图里用户还想留着的高亮。改成只淘汰"同一张图（同
-        // rootId+graphId）里最老"的一条；找不到同范围的才退回原行为兜底。
-        const sc2 = graphScopeOfGraph(g);
+                                const sc2 = graphScopeOfGraph(g);
         const sameScopeIdx = marks.findIndex((m) => m.rootId === sc2.rootId && m.graphId === sc2.graphId);
         if (sameScopeIdx >= 0) marks.splice(sameScopeIdx, 1);
         else marks.shift();
@@ -4856,8 +4677,7 @@ function setProbeMark(link) {
   try {
     cnv.setDirty?.(true, true);
   } catch (err) {
-    /* ignore */
-  }
+      }
 }
 
 function probeLinkFor(graph) {
@@ -4936,13 +4756,6 @@ function strokeMarkRings(ctx, graph, link, scale, alpha, color) {
   }
 }
 
-/** 沿贝塞尔曲线按「弧长」取点，返回 { point, dir }。
- *
- * 为什么不能直接取 t=0.16：t 是参数、不是距离。遇到「反向线」（目标在源左侧）时，
- * 曲线一开始会先往右鼓出去再拐回来，t=0.16 对应的实际距离只有 10px，
- * 正好落在半径 9px 的端点圆环里，箭头就糊在圆环上了（2026-11-29 实测）。
- * 现在按真实弧长定位，屏幕上离圆环多远是固定的。
- */
 function bezierAtDistance(curve, wantDist) {
   const SEG = 96;
   let prev = bezierPointAt(curve, 0);
@@ -4961,13 +4774,11 @@ function bezierAtDistance(curve, wantDist) {
     acc += d;
     prev = cur;
   }
-  // 曲线太短：退到中点方向
-  const a = bezierPointAt(curve, 0);
+    const a = bezierPointAt(curve, 0);
   const b = bezierPointAt(curve, 1);
   return { point: a, dir: [b[0] - a[0], b[1] - a[1]] };
 }
 
-/** 三点外接圆（用于把箭头画成一小段弧，避免混入直线指令） */
 function circumcircle(a, b, c) {
   const d = 2 * (a[0] * (b[1] - c[1]) + b[0] * (c[1] - a[1]) + c[0] * (a[1] - b[1]));
   if (!(Math.abs(d) > 1e-9)) return null;
@@ -4979,11 +4790,6 @@ function circumcircle(a, b, c) {
   return { c: [ux, uy], r: Math.hypot(a[0] - ux, a[1] - uy) };
 }
 
-/** 方向箭头：贴着出口端、沿曲线切线，画一个「V」形箭头。
- *
- * 位置：沿用弧长定位，落在端点圆环（9px）之外，因此不会和圆环糊在一起。
- * 形状：两段短弧拼成一个 V（尖角朝流动方向），不产生任何直线段指令。
- */
 function strokeMarkArrow(canvas, ctx, graph, link, scale, alpha, color) {
   const curve = markCurveOf(canvas, graph, link);
   if (!curve) return;
@@ -5010,15 +4816,13 @@ function strokeMarkArrow(canvas, ctx, graph, link, scale, alpha, color) {
 
   const fill = color || `${MARK_COLOR}${0.95 * alpha})`;
 
-  // 每段弧都过「翼 → 尖 → 翼」三点，半径够大时看起来就是两条直边组成的 V
-  const drawArc = (p0, pm, p1) => {
+    const drawArc = (p0, pm, p1) => {
     const cc = circumcircle(p0, pm, p1);
     if (!cc || !isFinite(cc.r) || cc.r <= 0) return;
     const a0 = Math.atan2(p0[1] - cc.c[1], p0[0] - cc.c[0]);
     const am = Math.atan2(pm[1] - cc.c[1], pm[0] - cc.c[0]);
     const a1 = Math.atan2(p1[1] - cc.c[1], p1[0] - cc.c[0]);
-    // 选「经过 pm」的那一段
-    const norm = (x) => {
+        const norm = (x) => {
       while (x < 0) x += Math.PI * 2;
       while (x >= Math.PI * 2) x -= Math.PI * 2;
       return x;
@@ -5032,8 +4836,7 @@ function strokeMarkArrow(canvas, ctx, graph, link, scale, alpha, color) {
     ctx.stroke();
   };
 
-  // V 的两笔：翼A → 尖 → 翼B（分两段画，尖角自然出现）
-  drawArc(wingA, tip, base);
+    drawArc(wingA, tip, base);
   drawArc(base, tip, wingB);
 }
 
@@ -5072,23 +4875,6 @@ function bezierPointAt(p, u) {
   ];
 }
 
-/* ============ 高亮跟随「实际画出来的线」 ============
- *
- * 主人 2026-11-29：装了连线动画插件后，高亮不跟着动。要求「兼容别的动画插件」，
- * 而且「有动画就贴动画线，没动画就贴原生线，总之贴着我看见的那条」。
- *
- * 做法（不认任何插件、不读它的对象）：
- *   在画布真正绘制连线时，临时钩住 ctx 的路径方法，把「这一帧实际画出来的路径」录下来；
- *   然后按端点把路径对回 link；高亮直接用录到的路径描边。
- *
- * 为什么这样对所有插件都成立：不管谁的算法、有没有波浪/流光，
- * 最终都要调用 ctx.moveTo/lineTo/bezierCurveTo 落到画布上。
- * 录到的是「已经发生的事实」，所以插件画成什么样，高亮就贴成什么样。
- * 没有动画的线（原生绘制）同样会被录到，于是自然贴着原生线——不需要区分两种渲染器。
- *
- * 开销控制：只保留「端点和被高亮线的端点吻合」的路径，其余立刻丢弃，
- * 不建数组、不存点，所以成本只与高亮条数有关，与全图线数无关。
- */
 
 const TRACE_ID = "__ntLinkTrace";
 
@@ -5106,12 +4892,10 @@ function traceStore(canvas) {
   return store;
 }
 
-/** 把端点坐标量化成 key：容忍几像素误差，避免浮点抖动导致匹配不上 */
 function traceKeyOf(x, y) {
   return `${Math.round(x / 4)},${Math.round(y / 4)}`;
 }
 
-/** 当前这帧要录哪些 link：返回 端点key → 端点key 的集合 + 允许的端点表 */
 function traceTargetsOf(canvas, graph) {
   const list = markEntriesFor(graph);
   const probe = probeLinkFor(graph);
@@ -5120,8 +4904,7 @@ function traceTargetsOf(canvas, graph) {
   if (probe) wanted.push({ link: probe, mark: null });
   if (!wanted.length) return null;
 
-  // 端点集合：出口坐标数组（逐个比距离）+ 配对表
-  const starts = [];
+    const starts = [];
   const pairs = [];
   for (const w of wanted) {
     const l = w.link;
@@ -5138,7 +4921,6 @@ function traceTargetsOf(canvas, graph) {
   return { starts, pairs, wanted };
 }
 
-/** 端点最近匹配：找出录到的路径属于哪个 link（起点贴出口、终点贴入口） */
 function traceMatchOf(trace, hit) {
   let best = null;
   let bestD = Infinity;
@@ -5151,17 +4933,10 @@ function traceMatchOf(trace, hit) {
       best = p;
     }
   }
-  // 允许的误差：端点各 12px 以内（缩放很小时也能对上）
-  if (best && bestD <= 24) return best;
+    if (best && bestD <= 24) return best;
   return null;
 }
 
-/** 安装钩子（只装一次）。没开录制时每个方法立即 return，几乎零成本。 */
-/** 起点是否落在某条高亮线的出口附近（用距离判定，不用量化 key）
- *
- * 容差 16px：足够吸收「插槽位置 vs 插件实际起点」的算法差异，
- * 又小到不会把相邻的另一条线的起点误认成同一条（相邻插槽一般相隔 >20px）。
- */
 function nearAnyOutlet(store, x, y) {
   const starts = store?.targets?.starts;
   if (!starts || !starts.length) return false;
@@ -5169,7 +4944,7 @@ function nearAnyOutlet(store, x, y) {
     const p = starts[i];
     const dx = x - p[0];
     const dy = y - p[1];
-    if (dx * dx + dy * dy <= 256) return true; // 16^2
+    if (dx * dx + dy * dy <= 256) return true; 
   }
   return false;
 }
@@ -5188,12 +4963,7 @@ function installTraceHook(canvas) {
     const oQuad = ctx.quadraticCurveTo;
     const oStroke = ctx.stroke;
 
-    // 每条路径一个轻量状态。关键优化：moveTo 时就用起点和「高亮线出口」比对，
-    // 对不上 → 整条路径短路，后续 lineTo/stroke 全都不录。
-    // 为什么不用「量化 key + Map 查找」：量化在边界上会漏配
-    // （插槽位置算出的 x 与插件实际画的 x 差几像素，除 4 取整后编号可能差 1）。
-    // 高亮通常只有几条，逐个比距离更稳，开销可以忽略。
-    const state = { on: false, want: false, ops: null, sx: 0, sy: 0 };
+                        const state = { on: false, want: false, ops: null, sx: 0, sy: 0 };
 
     ctx.beginPath = function () {
       if (state.on) {
@@ -5237,8 +5007,7 @@ function installTraceHook(canvas) {
           };
           if (store.onStroke) store.onStroke(hit);
         } catch (err) {
-          /* ignore */
-        }
+                  }
       }
       if (state.on) {
         state.ops = null;
@@ -5265,17 +5034,8 @@ function lastPointOf(ops) {
   return [0, 0];
 }
 
-/** 包住一次绘制：开启录制 → 跑 → 关闭，并把匹配到的路径写进 store.map */
 function withTrace(canvas, fn) {
-  /* 2026-11-30 性能优化：没有高亮线时完全不录制。
-   *
-   * 原来是无条件每帧开启录制：即使一条高亮都没有，画布每帧几万次
-   * beginPath/moveTo/lineTo/stroke 都要先进包装函数判断一遍，
-   * 复杂工作流（200+ 节点、几百条动画线）会明显卡顿。
-   * 现在先看「本帧有没有录制目标」，没有就直接交给原生绘制。
-   * 跟随功能本身不受影响：有高亮时照常跟随动画线。
-   */
-  const store0 = traceStore(canvas);
+    const store0 = traceStore(canvas);
   const t0 = store0?.targets;
   if (!t0 || !t0.pairs || !t0.pairs.length) return fn();
 
@@ -5293,12 +5053,10 @@ function withTrace(canvas, fn) {
   const collected = new Map();
   store.onStroke = (hit) => {
     if (!targets) return;
-    // 快速过滤：起点不在任何被高亮线的出口附近 → 直接丢，连匹配都不做
-    if (!nearAnyOutlet(store, hit.sx, hit.sy)) return;
+        if (!nearAnyOutlet(store, hit.sx, hit.sy)) return;
     const p = traceMatchOf(targets.pairs, hit);
     if (!p) return;
-    // 同一条线一帧可能画多次（阴影/光带/小球），取 ops 最多的那条当主路径
-    const prev = collected.get(p.link.id);
+        const prev = collected.get(p.link.id);
     if (!prev || hit.ops.length > prev.length) collected.set(p.link.id, hit.ops);
   };
 
@@ -5310,12 +5068,7 @@ function withTrace(canvas, fn) {
       st.ops = null;
     }
     store.onStroke = null;
-    // ⚠️ 关键：drawBackCanvas 和 drawFrontCanvas 会各调一次 withTrace。
-    // 有的插件把连线画在背景层（DD-Nodes 就是），前景层那条什么都没录到；
-    // 如果照样用空 Map 覆盖，就会把背景层录到的结果抹掉（实测就是这个原因导致
-    // 页面看着正常、store.map 却永远是 0）。
-    // 所以：只在这一帧真的录到东西时才覆盖；本帧没录到就保留上一次的结果。
-    if (collected.size > 0) {
+                        if (collected.size > 0) {
       store.map = collected;
       store.stamp = (store.stamp || 0) + 1;
     } else if (!store.map) {
@@ -5324,14 +5077,12 @@ function withTrace(canvas, fn) {
   }
 }
 
-/** 取某条高亮线这一帧录到的路径（没有就返回 null，走原来的画法兜底） */
 function tracedPathOf(canvas, link) {
   const store = canvas?.[TRACE_ID];
   if (!store || !store.map) return null;
   return store.map.get(link.id) || null;
 }
 
-/** 用录到的指令重放路径 */
 function replayTraced(ctx, ops) {
   if (!ops || ops.length < 2) return false;
   ctx.beginPath();
@@ -5351,11 +5102,9 @@ function markMidpointOf(canvas, graph, link) {
 }
 
 function strokeMarkBand(canvas, ctx, graph, link, scale, alpha, color) {
-  // 优先用「这一帧实际画出来的路径」——动画线、原生线都能贴住
-  const traced = tracedPathOf(canvas, link);
+    const traced = tracedPathOf(canvas, link);
   if (traced && replayTraced(ctx, traced)) {
-    // 已有路径，直接上色（不重新 beginPath）
-  } else {
+      } else {
     const curve = markCurveOf(canvas, graph, link);
     ctx.beginPath();
     if (curve) {
@@ -5368,8 +5117,7 @@ function strokeMarkBand(canvas, ctx, graph, link, scale, alpha, color) {
       for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
     }
   }
-  // 每条线用各自的颜色：外层阴影 → 主光带 → 中心高光
-  const main = color || `${MARK_COLOR}${0.5 * alpha})`;
+    const main = color || `${MARK_COLOR}${0.5 * alpha})`;
   ctx.strokeStyle = `rgba(3,20,26,${0.34 * alpha})`;
   ctx.lineWidth = 10 / scale;
   ctx.stroke();
@@ -5380,11 +5128,7 @@ function strokeMarkBand(canvas, ctx, graph, link, scale, alpha, color) {
   ctx.lineWidth = 1.6 / scale;
   ctx.stroke();
   strokeMarkRings(ctx, graph, link, scale, alpha, color);
-  // 2026-12-01 主人确认去掉：方向箭头有缩放 bug（离端点的距离按「线长 22%」算的图纸坐标
-  // 没跟着 scale 换算，近距离连线时箭头在屏幕上会随画布缩放明显变大/变小），问题根因已经
-  // 定位清楚，但主人想了一下觉得这功能本身也没必要，不修了，直接拿掉调用。
-  // strokeMarkArrow(canvas, ctx, graph, link, scale, alpha, color);
-}
+        }
 
 function drawMarkLayer(canvas, ctx) {
   const graph = canvas?.graph;
@@ -5401,8 +5145,7 @@ function drawMarkLayer(canvas, ctx) {
     for (const item of list) {
       strokeMarkBand(canvas, ctx, graph, item.link, scale, 1, markColorOf(item.mark?.seq, 0.5));
     }
-    // 探针（插入时点一下闪的那个）保持固定青色，和真正标好的高亮区分开
-    if (probe) strokeMarkBand(canvas, ctx, graph, probe, scale, 0.75);
+        if (probe) strokeMarkBand(canvas, ctx, graph, probe, scale, 0.75);
   } finally {
     ctx.restore();
   }
@@ -5463,16 +5206,7 @@ function patchMarkRender() {
 
   const origBack = proto.drawBackCanvas;
   proto.drawBackCanvas = function () {
-    /* 性能优化（2026-11-30）：没有高亮时连「录制目标」都不算。
-     * traceTargetsOf 每帧要遍历标注、算插槽坐标、建数组，
-     * 没有高亮时这些全是白费的开销。
-     *
-     * 性能优化（2026-12-01）：只在「别的插件接管了连线绘制」时才开追踪钩子。
-     * 没装连线动画类插件（纯原生绘制）时，markCurveOf/markPolylineOf 的几何
-     * 回退本来就和原生画法一致（见开发笔记 §6.16），不需要逐帧拦截整张画布
-     * 的 moveTo/lineTo/bezierCurveTo/stroke 去找「真实画出来的路径」。
-     */
-    const hasMark = (marks.length > 0 || !!markProbe) && hasCustomLinkRenderer(this);
+        const hasMark = (marks.length > 0 || !!markProbe) && hasCustomLinkRenderer(this);
     const store = traceStore(this);
     if (store) store.targets = hasMark ? traceTargetsOf(this, this.graph) : null;
     const ret = withTrace(this, () => withHiddenPreviewLinks(this.graph, () => origBack.apply(this, arguments)));
@@ -5487,8 +5221,7 @@ function patchMarkRender() {
   if (typeof proto.drawFrontCanvas === "function") {
     const origFront = proto.drawFrontCanvas;
     proto.drawFrontCanvas = function () {
-      // 同上（2026-12-01）：原生绘制时不开追踪钩子，几何回退已经够准。
-      const hasMark2 = (marks.length > 0 || !!markProbe) && hasCustomLinkRenderer(this);
+            const hasMark2 = (marks.length > 0 || !!markProbe) && hasCustomLinkRenderer(this);
       const store = traceStore(this);
       if (store) store.targets = hasMark2 ? traceTargetsOf(this, this.graph) : null;
       const ret = withTrace(this, () => withHiddenPreviewLinks(this.graph, () => origFront.apply(this, arguments)));
@@ -5507,8 +5240,6 @@ function patchMarkRender() {
   return true;
 }
 
-// 2026-12-06 新增：右键一个端口（不是连线本身），高亮这个端口身上全部的连线。
-// 输入端口最多1条线（.link），输出端口可能一拖多（.links 数组）。
 function linkIdsOfSlot(node, isInput, index) {
   const slot = (isInput ? node?.inputs : node?.outputs)?.[index];
   if (!slot) return [];
@@ -5516,8 +5247,6 @@ function linkIdsOfSlot(node, isInput, index) {
   return Array.isArray(slot.links) ? slot.links.filter((id) => id !== null && id !== undefined) : [];
 }
 
-// 真机验证过：node.getSlotInPosition(x, y) 命中输入槡位时返回 { input, slot, link_pos }，
-// 命中输出槡位时返回 { output, slot, link_pos }；slot 字段就是槡位序号，不用自己再找一遍。
 function slotUnderPointer(node, x, y) {
   if (!node || typeof node.getSlotInPosition !== "function" || !isFinite(x) || !isFinite(y)) return null;
   let hit = null;
@@ -5538,8 +5267,6 @@ function slotUnderPointer(node, x, y) {
   return null;
 }
 
-// 没有连线的空端口不出这个菜单项——真机验证过，这跟原生「重命名槡位」单独出现、不混入
-// 「断开连线」是一致的行为，不显示比显示一个"高亮0条线"的空按钮更合理。
 function buildMarkPortItem(graph, node, isInput, index) {
   const ids = linkIdsOfSlot(node, isInput, index);
   const links = ids.map((id) => getLink(graph, id)).filter(Boolean);
@@ -5635,12 +5362,7 @@ function patchLinkMenu() {
         return;
       }
     }
-    // 2026-12-06 新增：右键落在一个端口上时（node 非空、原生自带「断开连线/重命名槡位」
-    // 这个小菜单），把「高亮这个端口的所有连线」插进去。用和连线右键菜单一样的
-    // ContextMenu 临时替身手法——真机验证过原生这个小菜单内部也是 new LiteGraph.ContextMenu
-    // 构造出来的，同样的手法适用。空端口（没有连线）不插这一条，和原生「重命名槡位」单独
-    // 出现、不混入「断开连线」的行为保持一致。
-    if (node && event && !this.read_only) {
+                        if (node && event && !this.read_only) {
       let slotHit = null;
       try {
         slotHit = slotUnderPointer(node, event.canvasX, event.canvasY);
@@ -5756,8 +5478,7 @@ app.registerExtension({
         try {
           globalThis.navigator?.clipboard?.writeText(text);
         } catch (err) {
-          /* ignore */
-        }
+                  }
         return `已导出 ${list.length} 个节点，并复制到剪贴板`;
       },
 
@@ -5790,36 +5511,11 @@ app.registerExtension({
     newMenuApiUsed = true;
     if (!node) return [];
     scheduleMenuReposition();
-    /**
-     * 2026-12-09：三项都从这里返回，保证它们挨在一起、出现在同一个区块。
-     *
-     * 三轮实测才定下来（记录清楚，别再翻工）：
-     *
-     *   · 只放 getNodeMenuOptions 老钩子
-     *       → 「插入/分离」在第 6/7 项（对），但高亮两项被挤到第 43 项（错）。
-     *         因为老钩子加的项会被 LegacyMenuCompat 抽取，而抽取规则对 content
-     *         做了去重，带动态条数的项匹配不稳，最终落位不一致。
-     *
-     *   · 三项都放这里（当前做法）
-     *       → 平台 collectNodeMenuItems 统一收集，三项顺序由数组顺序保证：
-     *           插入 → 分离 → 分隔 → 高亮输入 → 高亮输出
-     *         实测落在同一个 NodeTools 区块、彼此相邻。
-     *
-     * 所以：老钩子只管旧版菜单（保留原判据 !newMenuApiUsed），
-     *       新钩子负责新版菜单下的全部三项。
-     *
-     * 没有连线的那种返回 null，直接不 push（主人要求：不出空按钮）。
-     */
-    const items = [buildMenuItem(node), buildSeparateItem(node)];
+        const items = [buildMenuItem(node), buildSeparateItem(node)];
     const markIn = buildMarkAllPortsItem(node, true);
     const markOut = buildMarkAllPortsItem(node, false);
     if (markIn || markOut) {
-      /**
-       * ★ 2026-12-09（主人看截图后要求）：「为什么中间还有条线隔着？」
-       *   原来这里 push 了一个 null 当分隔线，把「插入/分离」和两个高亮项隔开了。
-       *   主人希望它们是**连在一起的一整块**，所以去掉分隔线，直接接在后面。
-       */
-      if (markIn) items.push(markIn);
+            if (markIn) items.push(markIn);
       if (markOut) items.push(markOut);
     }
     return items;

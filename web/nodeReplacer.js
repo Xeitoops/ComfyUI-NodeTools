@@ -80,8 +80,7 @@ function setPreviewSetting(on) {
   try {
     app.ui?.settings?.setSettingValue?.(PREVIEW_SETTING, !!on);
   } catch (err) {
-    /* ignore */
-  }
+      }
 }
 
 function previewDryRun() {
@@ -98,8 +97,7 @@ function toast(severity, summary, detail, life = 6000) {
       return;
     }
   } catch (err) {
-    /* ignore */
-  }
+      }
   const fn = severity === "error" ? console.error : console.log;
   fn(LOG, summary, detail ?? "");
 }
@@ -109,8 +107,7 @@ function beginChange() {
   try {
     app.canvas?.emitBeforeChange?.();
   } catch (err) {
-    /* ignore */
-  }
+      }
 }
 
 function endChange() {
@@ -118,8 +115,7 @@ function endChange() {
   try {
     app.canvas?.emitAfterChange?.();
   } catch (err) {
-    /* ignore */
-  }
+      }
 }
 
 
@@ -403,13 +399,7 @@ function planTransfer(oldNode, newNode, graph, switchSides) {
   const inMatch = matchSlots(oldNode, newNode, true, graph);
   const outMatch = matchSlots(oldNode, newNode, false, graph);
 
-  // 2026-12-02：如果某一侧已经判定走切换类专用逻辑（inSwitch/outSwitch），这一侧的
-  // "没配上"就不该往下面这个 stuck 表里报——stuck 表是按"类型字符串"整表共用的，不分
-  // 输入输出两侧；真实场景里切换类节点往往两侧用的是同一种数据类型（比如全是 IMAGE），
-  // 这一侧专用逻辑那边本来就有的"没配上"记录，会把另一侧完全正常、本该配对成功的同类型
-  // 配对也一起误判成"卡住"而跳过——这是本次真机复测在"反向切换+固定下游"场景里实测到的
-  // 真实 bug，不是假设。
-  const skipIn = !!switchSides?.inSwitch;
+              const skipIn = !!switchSides?.inSwitch;
   const skipOut = !!switchSides?.outSwitch;
 
   const stuck = new Map();
@@ -467,13 +457,6 @@ function snapshotLinks(oldNode, graph) {
 }
 
 
-// ====== 切换类节点（无限端口）专用转移逻辑 — 2026-12-02 新增 ======
-//
-// 判据（主人定的行为判据，不是看长相）：非控件输入口（排除 select/sel_mode）命名是连续数字
-// xxx1/xxx2/xxx3...，除最后一个外全部已连线，最后一个永远空着。输出口对称：xxx1/xxx2/xxx3...，
-// 除最后一个外全部有下游，最后一个永远没有下游。命中就走下面这套专门逻辑，不碰原来的
-// matchSlots/planTransfer/spliceStuck 那条路——那条路是按"类型 key 分组"配对的，对这类节点
-// 不适用（Bug 3 的根因就是类型 key 分组在这种场景下会配错）。
 
 function dynamicInputSlots(node) {
   return (node?.inputs ?? []).filter((s) => s?.name !== "select" && s?.name !== "sel_mode");
@@ -507,13 +490,6 @@ function isSwitchLikeOutputNode(node) {
   return (last?.links?.length ?? 0) === 0;
 }
 
-// 现场核对/纠正一个"记录下来的槡位号码"是否仍然有效，无效就重新扫一遍找真实位置。
-// node 身上要找的槡位：isNodeInput=true 时在 node.inputs 里找（核对"这个槡位现在的
-// 链接是不是来自 peerId 的 peerSlot"）；isNodeInput=false 时在 node.outputs 里找
-// （核对"这个槡位现在有没有一条链接去往 peerId 的 peerSlot"）。
-// 用途：某个节点身上记好的槡位号码，可能因为中途别的操作触发它自己重新编号而过期——
-// 不管是上游喂数据的节点自己收缩重排，还是下游接收数据的节点自己收缩重排，都用这个
-// 统一核对一遍，不盲目信任快照里记下来的数字。找不到返回 -1。
 function resolveLiveSlot(node, isNodeInput, recordedSlot, peerId, peerSlot, graph) {
   const slots = (isNodeInput ? node?.inputs : node?.outputs) ?? [];
   const matches = (s) => {
@@ -532,11 +508,6 @@ function resolveLiveSlot(node, isNodeInput, recordedSlot, peerId, peerSlot, grap
   return slots.findIndex(matches);
 }
 
-// 2026-12-03 新增：预览空跑时，替换走的是一份内存里临时复制出来的"影子图纸"，影子节点
-// 没有真实节点那套"接一条线就自动长出下一个空槡位"的机制——真机验证过，这会让预览框漏显示
-// 后面接不上槡位的线（旧节点明明有 4 条数据线，预览只显示出前 1 条）。这里只在确认是预览
-// 空跑（previewDryRun()）时，补一下这个缺口：真实找不到空槡位，就模拟"接线后自动长出下一个
-// 槡位"这个动作，往末尾加一个新槡位，再接着用。真实执行路径完全不会走到这两个函数。
 function growDynamicInputSlot(node) {
   const dyn = dynamicInputSlots(node);
   const last = dyn[dyn.length - 1];
@@ -561,8 +532,6 @@ function growDynamicOutputSlot(node) {
   return node.outputs.length - 1;
 }
 
-// 现场找一个节点当前"第一个空着、类型兼容"的动态输入槡位（排除 select/sel_mode）。
-// 不管节点现在有几个槡位、叫什么名字，都当场看当场定——这是"先看、再接"原则的基本单元。
 function findFreeDynamicInputSlot(node, srcType) {
   const slots = node?.inputs ?? [];
   for (let j = 0; j < slots.length; j++) {
@@ -576,8 +545,6 @@ function findFreeDynamicInputSlot(node, srcType) {
   return -1;
 }
 
-// 拍一张"这个节点现在动态输入槡位的原始顺序"快照——排除 select/sel_mode，只记有线的槡位，
-// 按当前下标顺序。每条记的是"身份"（上游节点+槡位），不是单纯数字，供后面断光重连时用。
 function snapshotDynamicInputOrder(node, graph) {
   const out = [];
   (node?.inputs ?? []).forEach((slot, i) => {
@@ -589,14 +556,6 @@ function snapshotDynamicInputOrder(node, graph) {
   return out;
 }
 
-// 2026-12-02 晚新增（单一下游场景）：如果旧节点的输出只喂给一个"输入侧动态"的切换类下游
-// 节点，这个下游自己身上也会被我们的替换动作触发一次"删空槡位+重新编号"，编号完它给槡位
-// 重新贴的名字是按"现在排第几"贴的，不是按"原来是谁"贴的——于是原来 input1/input2 的名字
-// 可能会互换。主人要求的效果：下游节点自己的输入顺序，替换前后保持一致。做法是把"先连后断"
-// 原则原样套用到下游节点自己身上：先拍一张原始顺序快照，把下游所有动态输入整批断光（反正
-// 马上全部要重新接，断的顺序无所谓，断完它自己的编号也无所谓，因为下一步会按原始顺序重新
-// 喂给它），再严格按快照原始顺序一条条接回去——原来是旧节点喂的那一条，换成替换者喂；其余
-// 原样接回。按原始顺序喂回去，下游自己重新贴的名字顺序就会和原来一致。
 function resequenceSwitchLikeDownstream(downstreamNode, oldNode, newNode, outSlotMap, graph) {
   const res = { done: 0, fail: 0 };
   const order = snapshotDynamicInputOrder(downstreamNode, graph);
@@ -607,8 +566,7 @@ function resequenceSwitchLikeDownstream(downstreamNode, oldNode, newNode, outSlo
     try {
       downstreamNode.disconnectInput(slotIndex);
     } catch (err) {
-      /* ignore */
-    }
+          }
   }
 
   for (const entry of order) {
@@ -647,18 +605,10 @@ function resequenceSwitchLikeDownstream(downstreamNode, oldNode, newNode, outSlo
   return res;
 }
 
-// 2026-12-02 晚：按主人要求改成和人工操作一致的顺序——先把所有该连的线都连完，旧节点
-// 一条都不碰；全部连完之后才统一断开旧节点身上的线（见 executeReplace 里的"最终清理"）。
-// 这样旧节点自己的槡位顺序在整个连线过程中保持稳定，不会被半路的断开动作提前搞乱。
-// 这个函数只负责"连"，返回 transferredIdx（成功转移的、稍后要在旧节点身上断开的槡位号）。
 function transferSwitchLikeInputs(oldNode, newNode, snap, graph) {
   const res = { done: 0, skipped: 0, fail: 0, transferredIdx: [] };
   for (const rec of snap?.ins ?? []) {
-    // select/sel_mode 这两个槡位自己要是也接了外部线（比如用别的节点动态决定选第几个），
-    // 不走这条"动态数据槡位"的查找逻辑——它们不是按数字命名的动态槡位，类型通常也对不上
-    // （INT/BOOLEAN vs 图片），硬塞进来只会白白被跳过。交给下面 transferControlOverrides
-    // 专门按名字处理。
-    const oldSlotName = oldNode.inputs?.[rec.index]?.name;
+                    const oldSlotName = oldNode.inputs?.[rec.index]?.name;
     if (oldSlotName === "select" || oldSlotName === "sel_mode") continue;
     if (rec.originId === newNode.id) continue;
     const srcNode = graph.getNodeById(rec.originId);
@@ -679,9 +629,7 @@ function transferSwitchLikeInputs(oldNode, newNode, snap, graph) {
       break;
     }
 
-    // 预览空跑时，影子节点不会自动长槡位，这里补一下——真实执行路径（previewDryRun()
-    // 为 false）完全不走这条，行为和之前一样，不会多出任何动作。
-    if (to < 0 && previewDryRun()) to = growDynamicInputSlot(newNode);
+            if (to < 0 && previewDryRun()) to = growDynamicInputSlot(newNode);
 
     if (to < 0) {
       res.skipped++;
@@ -696,18 +644,12 @@ function transferSwitchLikeInputs(oldNode, newNode, snap, graph) {
       continue;
     }
 
-    // 不在这里断旧节点——旧节点的输入侧在"连"这个阶段全程不碰，等 executeReplace
-    // 最后统一断。这里只记下这条线原来在旧节点的第几号位，供最后断开时用。
-    res.transferredIdx.push(rec.index);
+            res.transferredIdx.push(rec.index);
     res.done++;
   }
   return res;
 }
 
-// 2026-12-03 新增：select/sel_mode 这两个槡位，如果旧节点身上接了外部线（比如用"整数"
-// 节点动态决定选第几个），按名字直接找新节点同名槡位接上去——不走动态数据槡位那套"现场找
-// 空位"逻辑，因为这两个槡位名字固定、不是按数字命名的动态口，直接按名字一对一找就够了。
-// 返回处理过的 rec.index（旧节点这几条线稍后交给统一的"最终清理"断开）。
 function transferControlOverrides(oldNode, newNode, snap, graph) {
   const res = { done: 0, fail: 0, transferredIdx: [] };
   for (const rec of snap?.ins ?? []) {
@@ -730,17 +672,6 @@ function transferControlOverrides(oldNode, newNode, snap, graph) {
   return res;
 }
 
-// 输出侧：和输入侧一样"先连"，但这里有个天然的特殊之处——往下游一个槡位接新线，
-// LiteGraph 会自动顶掉那个槡位上原有的旧链接（槡位天生只能挂一条线），这个顶替本身
-// 就等于"断开了旧节点这条线"，不需要我们再额外调一次 disconnectOutput。
-// 旧节点一个输出口原本可能同时拖着好几条线（下游一拖多），这几条线按原始输出口分组，
-// 当成一整包一起搬，不拆散。另外，接线用的"目标槡位号"现场核对一遍身份再用——如果
-// 旧节点的输出同时喂给好几个下游、其中一个下游恰好是动态输入节点，顶替第一条线时
-// 这个下游会自己重新编号，后面同一批里如果还有线也落在这个下游身上，记好的槡位号
-// 可能已经过期，这里现场重新核实、必要时重新找。
-// excludeTargetIds（可选）：这些目标节点身上的线不在这里连——它们被判定为"单一下游重排"
-// 场景里的那个下游，交给 resequenceSwitchLikeDownstream 全权处理，这里只负责算出
-// oldToNewMap（旧节点第几号输出口 → 新节点第几号输出口）供那边使用，不实际去接。
 function transferSwitchLikeOutputs(oldNode, newNode, snap, graph, excludeTargetIds) {
   const res = { done: 0, skipped: 0, fail: 0, oldToNewMap: new Map() };
   const exclude = excludeTargetIds ?? new Set();
@@ -763,8 +694,7 @@ function transferSwitchLikeOutputs(oldNode, newNode, snap, graph, excludeTargetI
       break;
     }
 
-    // 预览空跑时同样补一下自动长槡位——和输入侧对称，真实执行路径不受影响。
-    if (to < 0 && previewDryRun()) to = growDynamicOutputSlot(newNode);
+        if (to < 0 && previewDryRun()) to = growDynamicOutputSlot(newNode);
 
     if (to < 0) {
       res.skipped += recs.length;
@@ -794,9 +724,7 @@ function transferSwitchLikeOutputs(oldNode, newNode, snap, graph, excludeTargetI
         res.fail++;
       }
     }
-    // 这个输出口不需要再手动断——每一条成功转移的线，connect() 顶替目标槡位旧链接
-    // 的那一刻，旧节点这条线已经自动被摘掉了。
-  }
+          }
   return res;
 }
 
@@ -868,16 +796,14 @@ function spliceStuck(oldNode, newNode, snap, plan, graph) {
       try {
         oldNode.disconnectInput(rec.index);
       } catch (err) {
-        /* ignore */
-      }
+              }
     }
     if (!bad) {
       for (const rec of dstRecs) {
         try {
           oldNode.disconnectOutput(rec.index);
         } catch (err) {
-          /* ignore */
-        }
+                  }
       }
     }
   }
@@ -927,12 +853,8 @@ function previewReplace(oldNode, newNode, note) {
   if (!plan || (!plan.add.length && !plan.del.length)) {
     return replaceWithNode(oldNode, newNode, note);
   }
-  // 预览图位置：新旧两个节点都按你在预览里拖到的位置保留。
-  // 默认位置：captureKept 返回 null（非 preview 策略），于是维持 executeReplace 里的位置互换。
-  plan.targetIds = [newNode.id, oldNode.id];
-  // 槡位序号超出新节点真实数组长度时（切换类节点刚创建槡位不够），画线要估算位置；
-  // 这里把旧节点记为"参照节点"——它本来就有足够的数字编号槡位，量得出真实行高。
-  plan.gapRefId = oldNode.id;
+      plan.targetIds = [newNode.id, oldNode.id];
+      plan.gapRefId = oldNode.id;
   P.show(plan, () => {
     const kept = P.captureKept ? P.captureKept(plan.targetIds) : null;
     replaceWithNode(oldNode, newNode, note);
@@ -961,20 +883,10 @@ function executeReplace(oldNode, newNode, snap, plan, note) {
     oldNode.pos = [newPos[0], newPos[1]];
 
 
-    // 是不是切换类节点（无限端口），两侧分别判断——真实节点一般只有一侧是动态的。
-    // 是的话走上面那套"先看、再断、接不上就跳过"的专门逻辑，完全不碰 matchSlots/planTransfer
-    // 算出来的 inPairs/outPairs（那是按类型 key 分组配对的，对这类节点不适用）。
-    const inSwitch = isSwitchLikeInputNode(oldNode);
+                const inSwitch = isSwitchLikeInputNode(oldNode);
     const outSwitch = isSwitchLikeOutputNode(oldNode);
 
-    // 2026-12-02 晚新增（下游重排，含一拖多）：旧节点的输出如果喂给一个或多个"输入侧动态"
-    // 的切换类下游节点，每一个这种下游都会在接新线时被我们触发一次重新编号，槡位名字可能
-    // 互换。
-    // 这里在动手连任何线之前，先看旧节点现在的输出都接到了哪些目标，挑出其中是"输入侧
-    // 动态切换类"的，不管有几个，全部记进 switchDownstreamNodes，稍后每一个都单独走一遍
-    // "拍快照→整批断光→按原序重接"。这几个下游节点彼此独立（各自的槡位、各自的连线），
-    // 处理 A 不会影响 B 的任何状态，所以按发现顺序依次处理即可，不需要互相协调。
-    const switchDownstreamIds = [...new Set((snap.outs ?? [])
+                                const switchDownstreamIds = [...new Set((snap.outs ?? [])
       .map((r) => r.targetId)
       .filter((id) => {
         if (id === newNode.id) return false;
@@ -992,9 +904,7 @@ function executeReplace(oldNode, newNode, snap, plan, note) {
 
     let inSkipped = 0;
 
-    // 2026-12-02 晚：按主人要求的顺序重构——这里只负责"连"，旧节点的输入侧全程不碰。
-    // 全部连完（输入、输出都算完）之后，才在最下面统一断开旧节点身上成功转移的那些线。
-    const transferredOldInputIdx = [];
+            const transferredOldInputIdx = [];
 
     if (inSwitch) {
       const r = transferSwitchLikeInputs(oldNode, newNode, snap, graph);
@@ -1003,17 +913,12 @@ function executeReplace(oldNode, newNode, snap, plan, note) {
       inSkipped = r.skipped;
       transferredOldInputIdx.push(...r.transferredIdx);
 
-      // select/sel_mode 如果自己也接了外部线（比如用"整数"节点动态决定选第几个），单独按
-      // 名字转移——transferSwitchLikeInputs 只管动态数据槡位，不管这两个固定命名的控制槡位。
-      const rc = transferControlOverrides(oldNode, newNode, snap, graph);
+                  const rc = transferControlOverrides(oldNode, newNode, snap, graph);
       inDone += rc.done;
       inFail += rc.fail;
       transferredOldInputIdx.push(...rc.transferredIdx);
     } else {
-    // 旧节点的输入侧在这一步全程不碰——originSlot（上游节点的输出槡位号）在这个阶段
-    // 保持有效：往上游节点的同一个输出口「再接一条线」不会触发它自己收缩重排（那只在
-    // 「摘掉一条线」时才会触发），所以不用像输出侧那样现场重新核对。
-    for (const { from, to } of plan.inPairs ?? []) {
+                for (const { from, to } of plan.inPairs ?? []) {
       const rec = inputSnap.find((x) => x.index === from);
       if (!rec) continue;
       if (rec.originId === newNode.id) continue;
@@ -1036,8 +941,7 @@ function executeReplace(oldNode, newNode, snap, plan, note) {
         continue;
       }
 
-      // 不在这里断旧节点——记下这条线原来在旧节点的第几号位，最后统一断。
-      transferredOldInputIdx.push(rec.index);
+            transferredOldInputIdx.push(rec.index);
     }
     }
 
@@ -1047,10 +951,7 @@ function executeReplace(oldNode, newNode, snap, plan, note) {
     let outDone = 0;
     let outFail = 0;
     let outSkipped = 0;
-    // 下游重排用（含一拖多）：旧节点第几号输出口 → 新节点第几号输出口。非切换类输出直接从
-    // plan.outPairs 读（那本来就是这个意思的映射）；切换类输出由 transferSwitchLikeOutputs
-    // 边算边填，拿它返回的 oldToNewMap。
-    let outSlotMap = new Map();
+                let outSlotMap = new Map();
 
     if (outSwitch) {
       const r = transferSwitchLikeOutputs(oldNode, newNode, snap, graph, dsExclude);
@@ -1059,14 +960,7 @@ function executeReplace(oldNode, newNode, snap, plan, note) {
       outSkipped = r.skipped;
       outSlotMap = r.oldToNewMap;
     } else {
-    // 输出侧：直接把新节点的输出接到下游每个目标槡位上——LiteGraph 的 connect 在目标
-    // 输入槡位已有旧链接时会自动顶掉旧链接，这一顶替本身就等于断开了旧节点这条线，
-    // 不需要我们额外调 disconnectOutput。但目标槡位号现场核对一遍身份再用：如果旧节点
-    // 的输出同一批里喂给好几个下游、其中一个恰好是动态输入节点，顶替其中一条线会让它
-    // 自己重新编号，后面同批里落在这同一个下游身上的线，记好的槡位号可能已经过期。
-    // dsExclude 里的这些目标，这里完全不碰——它们交给下面的 resequenceSwitchLikeDownstream
-    // 逐个全权处理（断光再按原序重接），这里只把映射记进 outSlotMap 供它们用。
-    for (const { from, to } of plan.outPairs ?? []) {
+                                for (const { from, to } of plan.outPairs ?? []) {
       outSlotMap.set(from, to);
       const recs = outputSnap.filter((x) => x.index === from);
 
@@ -1096,11 +990,7 @@ function executeReplace(oldNode, newNode, snap, plan, note) {
     }
 
 
-    // 下游重排（含一拖多）：到这里，新节点的输出该接的（除了 dsExclude 里这些目标）都已经接完，
-    // outSlotMap 里也已经有了"旧节点第几号输出口 → 新节点第几号输出口"的完整映射。
-    // 现在把这份映射逐个交给 resequenceSwitchLikeDownstream，让它去断光、按原序重接每一个
-    // 这种下游——各自独立处理，互不影响。
-    let dsDone = 0;
+                    let dsDone = 0;
     let dsFail = 0;
     for (const ds of switchDownstreamNodes) {
       const r = resequenceSwitchLikeDownstream(ds, oldNode, newNode, outSlotMap, graph);
@@ -1113,26 +1003,16 @@ function executeReplace(oldNode, newNode, snap, plan, note) {
     }
 
 
-    // 最终清理：到这里输入、输出两侧该连的线都已经连完，旧节点的输入侧现在才第一次被动。
-    // 按号码从大到小断开——这样每断一条，只影响比它号码更大、已经处理过的槡位，不会
-    // 把还没断的、号码更小的槡位搞错位（如果旧节点自己也是动态输入节点，断开会触发它
-    // 自己收缩重排，从大到小断正好跟它自己的收缩方向一致，不会互相打架）。
-    const descIdx = [...new Set(transferredOldInputIdx)].sort((a, b) => b - a);
+                    const descIdx = [...new Set(transferredOldInputIdx)].sort((a, b) => b - a);
     for (const idx of descIdx) {
       try {
         oldNode.disconnectInput(idx);
       } catch (err) {
-        /* ignore */
-      }
+              }
     }
 
 
-    // 切换类节点命中的那一侧，plan.stuck/plan.dead 是用替换前的旧快照+旧下标算出来的，
-    // 这时候早就过期了（专用逻辑已经按实时状态处理过每一条线）。继续拿去给 spliceStuck/
-    // cutDanglingInputs 用会踩到那条"信了过期下标"的老坑，所以这两侧各自命中的部分要
-    // 从 stuck/dead 里摘掉，不让原逻辑碰。topUpInputs/topUpOutputs 全程只看实时图状态，
-    // 不依赖这份快照下标，两种情况都能照常跑，不用摘。
-    const effectiveStuck = (plan.stuck ?? []).filter((e) => {
+                        const effectiveStuck = (plan.stuck ?? []).filter((e) => {
       if (inSwitch && e.sides?.has?.("in")) return false;
       if (outSwitch && e.sides?.has?.("out")) return false;
       return true;
@@ -1150,9 +1030,7 @@ function executeReplace(oldNode, newNode, snap, plan, note) {
 
 
 
-    // singleDownstream 已经被 resequenceSwitchLikeDownstream 全权处理过，topUpOutputs
-    // 不要再去碰它，免得两边各自以为对方没处理、重复操作或打架。
-    const topOut = topUpOutputs(newNode, snap, graph, dsExclude);
+            const topOut = topUpOutputs(newNode, snap, graph, dsExclude);
 
 
     const top = topUpInputs(newNode, graph);
@@ -1168,8 +1046,7 @@ function executeReplace(oldNode, newNode, snap, plan, note) {
       try {
         if (app.canvas) app.canvas.selected_nodes = { [newNode.id]: newNode };
       } catch (err2) {
-        /* ignore */
-      }
+              }
     }
 
 
@@ -1421,7 +1298,7 @@ const ARMED_CSS = `
 
 `;
 
-let armed = null; // { oldNodes, handler, keyHandler, el }
+let armed = null; 
 
 function ensureArmedStyle() {
   if (document.getElementById(STYLE_ID)) return;
@@ -1509,7 +1386,7 @@ function showArmedBar(oldNodes) {
 
 const CHOICE_ID = "cnr-choice";
 const CHOICE_TIMEOUT = 25000;
-let choice = null; // { root, onDown, onKey, timer }
+let choice = null; 
 
 function closeChoice() {
   if (!choice) return;
@@ -1518,15 +1395,13 @@ function closeChoice() {
   try {
     clearTimeout(timer);
   } catch (err) {
-    /* ignore */
-  }
+      }
   document.removeEventListener("pointerdown", onDown, true);
   window.removeEventListener("keydown", onKey, true);
   try {
     root?.remove();
   } catch (err) {
-    /* ignore */
-  }
+      }
 }
 
 
@@ -1544,8 +1419,7 @@ function placeNearMouse(root, at) {
     root.style.left = `${Math.max(8, Math.round(left))}px`;
     root.style.top = `${Math.max(8, Math.round(top))}px`;
   } catch (err) {
-    /* ignore */
-  }
+      }
 }
 
 
@@ -1718,8 +1592,7 @@ function markNode(n) {
       try {
         prev.call(this, ctx, opts);
       } catch (err) {
-        /* ignore */
-      }
+              }
     }
     const o = opts || {};
     const LGg = LG();
@@ -1734,8 +1607,7 @@ function markNode(n) {
       ctx.arc(h * 0.5, h * -0.5, size * 0.5, 0, Math.PI * 2);
       ctx.fill();
     } catch (err) {
-      /* ignore */
-    }
+          }
   };
 
   n.setDirtyCanvas?.(true, true);
@@ -1749,8 +1621,7 @@ function unmarkNode(n) {
     if (st.had) n.onDrawTitleBox = st.prev;
     else delete n.onDrawTitleBox;
   } catch (err) {
-    /* ignore */
-  }
+      }
   delete n[MARK_STATE];
   n.setDirtyCanvas?.(true, true);
   return true;
@@ -1781,8 +1652,7 @@ function disarm() {
       el.removeEventListener("pointerdown", handler, true);
       el.style.cursor = "";
     } catch (err) {
-      /* ignore */
-    }
+          }
   }
   if (keyHandler) window.removeEventListener("keydown", keyHandler, true);
 
@@ -1876,8 +1746,7 @@ function arm(contextNode) {
   try {
     el.style.cursor = "crosshair";
   } catch (err) {
-    /* ignore */
-  }
+      }
 
   armed = { oldNodes: olds, handler, keyHandler, el };
   showArmedBar(olds);
@@ -1983,12 +1852,7 @@ const PARAM_TYPES = new Set(["FLOAT", "INT", "STRING", "BOOLEAN", "COMBO"]);
 function isDataPort(slot) {
   if (!slot) return false;
   if (slot.widget) return false;
-  // 2026-12-02 修复：节点自己明确标了 widget:false（说明这槡位真的不是手填控件），就直接信这个，
-  // 不要再用类型字符串去猜。之前的坏处：切换类节点接上任意一条「数字/文字/布尔值」的线后，
-  // 端口类型会收窄成 INT/STRING/BOOLEAN，哪怕 widget 明明是 false（真机实测过），也会被下面
-  // 这条类型猜测规则误判成"手填控件"而排除掉——这是切换节点替换连续三次真机失败里的第一个根因。
-  // 只有 widget 这个标记本身缺失（undefined，节点没声明）时，才退回去用类型字符串猜。
-  if (slot.widget === false) return true;
+            if (slot.widget === false) return true;
   return typeTokens(slot.type).every((x) => !PARAM_TYPES.has(String(x).toUpperCase()));
 }
 
@@ -2025,12 +1889,7 @@ function topUpInputs(newNode, graph) {
   const res = { added: 0, pairs: [] };
   if (!newNode || !graph) return res;
 
-  // 2026-12-03：切换类节点（输入侧动态）天生永远留着一个自动长出的空槡位，这个功能一看到
-  // 空槡位就会顺着上游摸、摸到合适的就接上、接上又会让切换节点自动再长一个新空槡位——真机
-  // 复测在一个 227 节点的大工作流上实测到，这样一路摸下去能把 4 个真实槡位越摸越长到 20 个，
-  // 多出来的 15 条全是跟这次替换毫无关系、顺着图里摸到的"亲戚"节点。这个功能是给合并/串联
-  // 这类小场景设计的，对切换类节点的"天生留空"机制完全不适用，直接跳过。
-  if (isSwitchLikeInputNode(newNode)) return res;
+            if (isSwitchLikeInputNode(newNode)) return res;
 
   const slots = newNode.inputs ?? [];
   if (!slots.length) return res;
@@ -2131,11 +1990,7 @@ function topUpOutputs(newNode, snap, graph, excludeIds) {
   const res = { added: 0, bridged: 0, pairs: [] };
   if (!newNode || !graph || !snap) return res;
 
-  // 2026-12-03：和 topUpInputs 对称的同一个根因——反向切换这类"输出侧动态"的节点，天生永远
-  // 留着一个自动长出的空输出口，这个"补连"功能一看到空输出口就会顺着下游摸、摸到合适的就接、
-  // 接上又会自动再长一个新空口，一样有越摸越长、接上一堆不相关节点的风险。虽然这次真机复测
-  // 暴出的是输入侧，但同一个根因对输出侧同样成立，一起跳过。
-  if (isSwitchLikeOutputNode(newNode)) return res;
+          if (isSwitchLikeOutputNode(newNode)) return res;
 
   const exclude = excludeIds ?? new Set();
 
@@ -2148,8 +2003,7 @@ function topUpOutputs(newNode, snap, graph, excludeIds) {
 
 
 
-  //
-
+  
 
 
   const ups = new Set(upstreamPool(newNode, graph, 6).map((n) => n.id));
@@ -2201,8 +2055,7 @@ function topUpOutputs(newNode, snap, graph, excludeIds) {
           try {
             srcNode?.connect(srcSlot, d, si);
           } catch (err2) {
-            /* ignore */
-          }
+                      }
           console.warn(LOG, "下游改接失败，已还原", d.id, si, err);
         }
         return;
@@ -2359,16 +2212,14 @@ function chainReplace(chainNodes, oldNode) {
         try {
           oldNode.disconnectInput(r.slot);
         } catch (err) {
-          /* ignore */
-        }
+                  }
       }
       for (const r of outs) {
         if (r.targetId === chain[tail].id) continue;
         try {
           oldNode.disconnectOutput(r.slot);
         } catch (err) {
-          /* ignore */
-        }
+                  }
       }
 
 
@@ -2440,8 +2291,7 @@ function chainReplace(chainNodes, oldNode) {
       try {
         if (app.canvas) app.canvas.selected_nodes = { [chain[last].id]: chain[last] };
       } catch (err2) {
-        /* ignore */
-      }
+              }
     }
 
 
@@ -2558,16 +2408,14 @@ function mergeReplace(nodes, newNode) {
         try {
           n.disconnectInput(i);
         } catch (err) {
-          /* ignore */
-        }
+                  }
       });
       (n.outputs ?? []).forEach((s, i) => {
         if (!Array.isArray(s?.links) || !s.links.length) return;
         try {
           n.disconnectOutput(i);
         } catch (err) {
-          /* ignore */
-        }
+                  }
       });
     }
 
@@ -2604,8 +2452,7 @@ function mergeReplace(nodes, newNode) {
         const existing = newNode.inputs?.[idx]?.link;
         if (existing !== null && existing !== undefined) newNode.disconnectInput(idx);
       } catch (err) {
-        /* ignore */
-      }
+              }
 
       try {
         src.connect(r.originSlot, newNode, idx);
@@ -2660,8 +2507,7 @@ function mergeReplace(nodes, newNode) {
     try {
       app.canvas?.selectNode?.(newNode, false);
     } catch (err) {
-      /* ignore */
-    }
+          }
 
 
     const names = list.map(displayName);
@@ -3091,29 +2937,25 @@ function swapOrder(a, b) {
       try {
         early.disconnectInput(i);
       } catch (err) {
-        /* ignore */
-      }
+              }
     }
     for (const i of cutEOut) {
       try {
         early.disconnectOutput(i);
       } catch (err) {
-        /* ignore */
-      }
+              }
     }
     for (const i of cutLIn) {
       try {
         late.disconnectInput(i);
       } catch (err) {
-        /* ignore */
-      }
+              }
     }
     for (const i of cutLOut) {
       try {
         late.disconnectOutput(i);
       } catch (err) {
-        /* ignore */
-      }
+              }
     }
 
 
@@ -3228,8 +3070,7 @@ function swapOrder(a, b) {
     try {
       app.canvas?.selectNode?.(early, false);
     } catch (err) {
-      /* ignore */
-    }
+          }
 
     const typeNames = plan.map((p) => String(p.type)).join("、");
     const parts = [
@@ -3789,8 +3630,7 @@ app.registerExtension({
         try {
           globalThis.navigator?.clipboard?.writeText(text);
         } catch (err) {
-          /* ignore */
-        }
+                  }
         return `已导出 ${list.length} 个节点，并复制到剪贴板`;
       },
 
