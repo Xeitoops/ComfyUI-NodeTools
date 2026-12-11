@@ -45,7 +45,3 @@ Then restart ComfyUI and reload the browser tab (Ctrl+F5 for a hard reload).
 ## Requirements
 
 Developed and tested on ComfyUI 0.47.3 with frontend 1.59.15. Other versions untested.
-
-## Plans
-
-Possibly node auto-layout, possibly not.
