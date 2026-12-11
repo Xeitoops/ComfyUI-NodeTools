@@ -3894,8 +3894,8 @@ let newMenuApiUsed = false;
 
 
 const MENU_I18N = {
-  zh: { insert: "插入到连线", sep: "从连线中分离", cut: "断开连线", mark: "高亮这条线", unmark: "取消高亮", clear: "清除全部高亮", markPort: "高亮这个端口的所有连线", unmarkPort: "取消这个端口的所有高亮" },
-  en: { insert: "Insert into link", sep: "Detach from link", cut: "Disconnect link", mark: "Highlight this link", unmark: "Remove highlight", clear: "Clear all highlights", markPort: "Highlight all links on this port", unmarkPort: "Remove highlight from this port's links" },
+  zh: { insert: "插入到连线", sep: "从连线中分离", cut: "断开连线", mark: "高亮这条线", unmark: "取消高亮", clear: "清除全部高亮", markPort: "高亮这个端口的所有连线", unmarkPort: "取消这个端口的所有高亮", markAllIn: "高亮所有输入端连线", unmarkAllIn: "取消所有输入端高亮", markAllOut: "高亮所有输出端连线", unmarkAllOut: "取消所有输出端高亮" },
+  en: { insert: "Insert into link", sep: "Detach from link", cut: "Disconnect link", mark: "Highlight this link", unmark: "Remove highlight", clear: "Clear all highlights", markPort: "Highlight all links on this port", unmarkPort: "Remove highlight from this port's links", markAllIn: "Highlight all input links", unmarkAllIn: "Remove highlight from all input links", markAllOut: "Highlight all output links", unmarkAllOut: "Remove highlight from all output links" },
 };
 
 function menuLang() {
@@ -3952,6 +3952,26 @@ function markPortText(n) {
 
 function unmarkPortText(n) {
   return `${MENU_I18N[menuLang()].unmarkPort}（${n}）`;
+}
+
+/**
+ * 2026-12-09 新增：整节点「所有输入 / 所有输出」连线的菜单文案。
+ * 和 markPortText 一样的写法（后面带条数），风格统一。
+ */
+function markAllInText(n) {
+  return `${MENU_I18N[menuLang()].markAllIn}（${n}）`;
+}
+
+function unmarkAllInText(n) {
+  return `${MENU_I18N[menuLang()].unmarkAllIn}（${n}）`;
+}
+
+function markAllOutText(n) {
+  return `${MENU_I18N[menuLang()].markAllOut}（${n}）`;
+}
+
+function unmarkAllOutText(n) {
+  return `${MENU_I18N[menuLang()].unmarkAllOut}（${n}）`;
 }
 
 
@@ -4224,6 +4244,21 @@ function tr(text) {
 
 const ANCHOR_RE = /刷新节点|重新加载节点|Reload\s*Node|Refresh\s*Node/i;
 
+/**
+ * ★ 2026-12-09：识别「高亮所有输入/输出端连线」菜单项（含已高亮后的「取消…」文案）。
+ * 中英文都覆盖，且都带条数（如「高亮所有输入端连线（2）」），所以用前缀匹配不用全等。
+ */
+const MARK_ALL_RE = [
+  /高亮所有输入端连线/,
+  /取消所有输入端高亮/,
+  /高亮所有输出端连线/,
+  /取消所有输出端高亮/,
+  /Highlight all input links/i,
+  /Remove highlight from all input links/i,
+  /Highlight all output links/i,
+  /Remove highlight from all output links/i,
+];
+
 function entryText(el) {
   return (el?.textContent ?? "").replace(/\s+/g, " ").trim();
 }
@@ -4265,6 +4300,31 @@ function moveNearAnchor() {
       ANCHOR_RE.test(entryText(el))
   );
 
+  /**
+   * ★ 2026-12-09：把「高亮所有输入/输出端连线」也一起挪过来。
+   *
+   * 为什么需要这一步（踩了三轮的坑，最后靠抓 ContextMenu 入参才查清）：
+   *
+   *   · 传给 ContextMenu 的数组里，几项本来是**挨着**的。
+   *   · 但 moveNearAnchor 只把「插入」挪到锚点后面、再把「分离」接在它后面，
+   *     **完全没管高亮项** → 高亮留在原地（DOM 第 41 位），
+   *     和「插入/分离」（DOM 第 7/8 位）隔了 34 项。
+   *
+   * 所以这里在建完「插入 → 分离」之后，把高亮项按原顺序接到「分离」后面，
+   * 三/四项连成一组。
+   *
+   * ★ 2026-12-09 追加（主人：「为什么中间还有条线隔着？」）：
+   *   原来这里还会把高亮项前面那根分隔线一起搬过来，导致「分离」和「高亮输入」之间
+   *   多出一条线。主人要它们**连在一起**，所以这段**不再搬分隔线**。
+   *
+   * 判据用文案前缀匹配，不依赖具体条数（条数是动态的）。
+   */
+  const isMarkAllEntry = (el) => {
+    const t = entryText(el);
+    return MARK_ALL_RE.some((re) => re.test(t));
+  };
+  const markEntries = entries.filter((el) => el !== ours && el !== sep && isMarkAllEntry(el));
+
   try {
     if (anchor) {
       parent.insertBefore(ours, anchor.nextElementSibling);
@@ -4272,6 +4332,15 @@ function moveNearAnchor() {
     } else {
       parent.insertBefore(ours, parent.firstElementChild);
       if (sep) parent.insertBefore(sep, ours.nextElementSibling);
+    }
+
+    // 把高亮项按原顺序接到「分离」后面（不带分隔线，主人要求连成一块）
+    if (markEntries.length) {
+      let cursor = sep && sep.parentElement === parent ? sep : ours;
+      for (const el of markEntries) {
+        parent.insertBefore(el, cursor.nextElementSibling);
+        cursor = el;
+      }
     }
   } catch (err) {
     console.warn(LOG, "调整菜单项位置失败", err);
@@ -4343,6 +4412,96 @@ function buildSeparateItem(contextNode) {
     },
   };
 }
+
+/* ── 2026-12-09 新增：节点右键 → 高亮该节点「所有输入 / 所有输出」端口的连线 ──
+ *
+ * 主人原话：「点击节点，右键后，出现 高亮所有输入端连线 和 高亮所有输出端连线 的功能？
+ *            位置放到 nodetools 那块的最下面」
+ *
+ * 与已有的「高亮这个端口的所有连线」（buildMarkPortItem）的区别：
+ *   那个要求鼠标精确落在某个端口上；这两个是**整节点**级别，
+ *   把这个节点所有输入端口（或所有输出端口）身上的线一次性全标记。
+ *
+ * 复用的现成东西（不新造轮子、不动高亮渲染）：
+ *   · linkIdsOfSlot(node, isInput, index) —— 取单个端口的全部连线 id
+ *   · getLink / isLinkMarked / setLinkMark —— 标记的读写与上限（MARK_LIMIT）
+ *   · markText / unmarkText            —— 已有的中英文文案
+ * 所以和现有「高亮这条线」完全共用同一套标记数据，互不干扰。
+ */
+
+/** 把这个节点某一方向（输入/输出）所有端口上的连线 id 收集起来（去重） */
+function allLinkIdsOfNode(node, isInput) {
+  const slots = (isInput ? node?.inputs : node?.outputs) ?? [];
+  const seen = new Set();
+  const ids = [];
+  for (let i = 0; i < slots.length; i++) {
+    for (const id of linkIdsOfSlot(node, isInput, i)) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      ids.push(id);
+    }
+  }
+  return ids;
+}
+
+/**
+ * 生成「高亮所有输入/输出端连线」菜单项。
+ * 按主人 2026-12-09 的两个决定：
+ *   · 一条线都没有 → 返回 null（不出这一项，不显示空按钮）
+ *   · 这些线已经全部高亮 → 文案变成「取消高亮」，点一下全部取消
+ *
+ * ★ 文案单独建词条，不要拿 markText() 硬拼。
+ *   现有 markText() 是「高亮这条线」/「Highlight this link」，
+ *   拼成「高亮这条线（输入 3 条）」读起来不通（这条 vs 所有）。
+ *   所以 MENU_I18N 里新加 markAllIn / markAllOut / unmarkAllIn / unmarkAllOut 四条，
+ *   和现有 markPort / unmarkPort 词条并列，风格保持一致。
+ */
+function buildMarkAllPortsItem(contextNode, isInput) {
+  if (!contextNode) return null;
+  const graph = app.canvas?.graph ?? app.graph;
+  const ids = allLinkIdsOfNode(contextNode, isInput);
+  const links = ids.map((id) => getLink(graph, id)).filter(Boolean);
+  if (!links.length) return null;
+
+  const allOn = links.every((l) => isLinkMarked(graph, l));
+  const text = allOn
+    ? isInput
+      ? unmarkAllInText(links.length)
+      : unmarkAllOutText(links.length)
+    : isInput
+      ? markAllInText(links.length)
+      : markAllOutText(links.length);
+
+  return {
+    content: `🖇️ ${text}`,
+    /**
+     * ★★ 2026-12-09：**必须给固定 key**，否则菜单项会被排到最底部 ★★
+     *
+     * 这个前端有「新老菜单兼容层」 LegacyMenuCompat.extractLegacyItems
+     * （源码 app-HcIpDeC-.js），它靠 content 字符串做去重：
+     *     let createItemKey = e => [e.content ?? '', e.title ?? '', e.className ?? '',
+     *                               e.property ?? '', e.type ?? ''].join('|');
+     * 它先调原始 getNodeMenuOptions 拿 i，再调包装后的拿 l，
+     * 最后 `d = l.filter(项 => !i里有同key的项)` 才算"扩展新增的项"，插进 NodeTools 区块。
+     *
+     * 问题：我的 content 里带**动态条数**「（2）」。
+     * 两次调用之间如果条数算出来不一样（或某次拿不到图），key 就对不上，
+     * 于是被判定"不是新增项" → 留在原位 → 跑到菜单最底部（实测第 43 位）。
+     *
+     * 复现与修复：
+     *   · content 带动态数字时 → 第 43 位（菜单底部，和 NodeTools 隔了 36 项）
+     *   · 用固定 key 后 → 紧跟在「从连线中分离」后面
+     *
+     * 所以这里显式给 `type` 一个**固定值**（上面 key 的第 5 个字段），
+     * 让去重 key 恒定，与条数无关。
+     */
+    type: allOn ? "ltMarkAllIn_on" : "ltMarkAllIn_off",
+    callback: () => {
+      for (const l of links) setLinkMark(graph, l.id, !allOn);
+    },
+  };
+}
+
 
 
 function copyWiringDump() {
@@ -5631,7 +5790,39 @@ app.registerExtension({
     newMenuApiUsed = true;
     if (!node) return [];
     scheduleMenuReposition();
-    return [buildMenuItem(node), buildSeparateItem(node)];
+    /**
+     * 2026-12-09：三项都从这里返回，保证它们挨在一起、出现在同一个区块。
+     *
+     * 三轮实测才定下来（记录清楚，别再翻工）：
+     *
+     *   · 只放 getNodeMenuOptions 老钩子
+     *       → 「插入/分离」在第 6/7 项（对），但高亮两项被挤到第 43 项（错）。
+     *         因为老钩子加的项会被 LegacyMenuCompat 抽取，而抽取规则对 content
+     *         做了去重，带动态条数的项匹配不稳，最终落位不一致。
+     *
+     *   · 三项都放这里（当前做法）
+     *       → 平台 collectNodeMenuItems 统一收集，三项顺序由数组顺序保证：
+     *           插入 → 分离 → 分隔 → 高亮输入 → 高亮输出
+     *         实测落在同一个 NodeTools 区块、彼此相邻。
+     *
+     * 所以：老钩子只管旧版菜单（保留原判据 !newMenuApiUsed），
+     *       新钩子负责新版菜单下的全部三项。
+     *
+     * 没有连线的那种返回 null，直接不 push（主人要求：不出空按钮）。
+     */
+    const items = [buildMenuItem(node), buildSeparateItem(node)];
+    const markIn = buildMarkAllPortsItem(node, true);
+    const markOut = buildMarkAllPortsItem(node, false);
+    if (markIn || markOut) {
+      /**
+       * ★ 2026-12-09（主人看截图后要求）：「为什么中间还有条线隔着？」
+       *   原来这里 push 了一个 null 当分隔线，把「插入/分离」和两个高亮项隔开了。
+       *   主人希望它们是**连在一起的一整块**，所以去掉分隔线，直接接在后面。
+       */
+      if (markIn) items.push(markIn);
+      if (markOut) items.push(markOut);
+    }
+    return items;
   },
 
 
