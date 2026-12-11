@@ -1,7 +1,7 @@
 [project]
 name = "nodetools"
-description = "Right-click menu: insert, detach, replace, or swap nodes; disconnect a link; highlight a link or all links on a port."
-version = "1.0.5"
+description = "Right-click menu: insert, detach, replace, or swap nodes; disconnect a link; highlight a link, all links on a port, or all input/output links."
+version = "1.0.6"
 requires-python = ">=3.9"
 dependencies = []
 classifiers = [
