@@ -19,8 +19,8 @@ Written by AI.
 I made this plugin only because I didn't want to use a pile of keyboard shortcuts.
 
 - 1.0.6:
-  - Added "Highlight all input links" / "Highlight all output links" (right-click a node)
-  - Added "Output chain" (beta): after a run (or from an output image's execution record), marks which nodes actually produced the result, so preview branches and unselected switch branches are easy to tell apart
+  - Added "Highlight all input links" / "Highlight all output links"
+  - Added "Output chain" (beta)
 - 1.0.5: Added a "Highlight all links on this port" feature (right-click a port)
 - 1.0.3:
   - Added a preview mode for "Insert into link" / "Replace node": you can freely drag the canvas and nodes during the preview
