@@ -1,0 +1,10 @@
+{
+  "settingsCategories": {
+    "NodeTools": "NodeTools",
+    "画布": "Canvas",
+    "预览": "Preview",
+    "插入前先预览连线": "Preview before inserting",
+    "确定后的节点位置": "Node placement after confirming",
+    "嵌套框点击": "Nested group click"
+  }
+}

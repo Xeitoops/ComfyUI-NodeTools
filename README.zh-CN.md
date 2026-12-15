@@ -1,0 +1,54 @@
+# ComfyUI-NodeTools
+
+[English](README.md)
+
+<img src="docs/menu.png" width="222">
+
+<img src="docs/link-menu.png" width="117">
+
+<img src="docs/mark-link.png" width="106">
+
+<img src="docs/mark-port.png" width="178">
+
+<img src="docs/mark-all-zh.png" width="264">
+
+选中节点，然后右键。
+支持多选。
+节点插入/节点分离/节点替换。
+由AI编写。
+英文翻译由AI编写。
+我制作这个插件只是因为不想用各种快捷键而已。
+
+- 1.0.8：增加「嵌套分组：优先选中内层分组」功能（入口：ComfyUI → 设置 → 其他 → NodeTools，默认开启）
+- 1.0.6：
+  - 添加「高亮所有输入端连线」「高亮所有输出端连线」功能
+  - 添加「出图链路」功能（测试中）
+- 1.0.5：添加「高亮这个端口的所有连线」功能（鼠标移到端口上右键）
+- 1.0.3：
+  - 添加「插入到连线」「替换节点」的预览模式：预览模式期间可以自由拖动画布与节点
+  - 添加「高亮这条线」功能（适配连线动画，仅测试 DDnodes 连线）
+  - 添加「清除全部高亮」功能（右键画布空白处）
+  - 适配切换类节点（仅测试 Impact-Pack）
+- 1.0.2：新增右键连线后「断开连线」功能
+- 1.0.1：修复 bug
+
+## 安装
+
+任选一种：
+
+- **ComfyUI-Manager**：Manager →「Install via Git URL」，粘贴 `https://github.com/Xeitoops/ComfyUI-NodeTools`
+- **git**：在 `ComfyUI/custom_nodes/` 里运行
+
+  ```
+  git clone https://github.com/Xeitoops/ComfyUI-NodeTools
+  ```
+
+- **手动**：在 GitHub 页面点 Code → Download ZIP，解压后把整个文件夹放进 `ComfyUI/custom_nodes/`
+
+装好后重启 ComfyUI，刷新浏览器标签页（Ctrl+F5 强制刷新）。
+
+> 插件商店（Comfy Registry）上的版本目前在等人工审核，在 ComfyUI-Manager 里直接搜名字可能装不上，请先用上面的方法安装。
+
+## 环境
+
+开发和测试用的是 ComfyUI 0.49.1 + 前端 1.61.21。未测试其他版本。

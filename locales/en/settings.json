@@ -1,0 +1,18 @@
+{
+  "NodeTools_GroupPick_InnerFirst": {
+    "name": "Nested groups: prefer inner group",
+    "tooltip": "When the pointer lies within multiple nested groups, prefer the innermost group (the smallest one). Disabling restores ComfyUI's default hit-testing behavior."
+  },
+  "NodeTools_PreviewBeforeApply": {
+    "name": "Preview links before inserting / replacing",
+    "tooltip": "After clicking insert/replace, only show link changes (semi-transparent). The graph is changed only after clicking Confirm."
+  },
+  "NodeTools_PreviewPlacement": {
+    "name": "New node placement after confirming",
+    "tooltip": "Default: after confirming, the plugin places the node where it calculated; Preview position: keep the position where you dragged it during preview.",
+    "options": {
+      "默认位置（插件算）": "Default position (plugin-calculated)",
+      "预览图位置（用我拖的）": "Preview position (where I dragged it)"
+    }
+  }
+}

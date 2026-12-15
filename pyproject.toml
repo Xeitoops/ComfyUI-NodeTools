@@ -1,0 +1,17 @@
+[project]
+name = "nodetools"
+description = "Right-click menu: insert, detach, replace, or swap nodes; disconnect a link; highlight a link, all links on a port, or all input/output links. Also: nested-group clicks prefer the inner group."
+version = "1.0.8"
+requires-python = ">=3.9"
+dependencies = []
+classifiers = [
+    "Operating System :: OS Independent",
+]
+
+[project.urls]
+Repository = "https://github.com/Xeitoops/ComfyUI-NodeTools"
+"Bug Tracker" = "https://github.com/Xeitoops/ComfyUI-NodeTools/issues"
+
+[tool.comfy]
+PublisherId = "bluue"
+DisplayName = "ComfyUI-NodeTools"
