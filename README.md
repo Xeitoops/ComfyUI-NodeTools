@@ -52,4 +52,4 @@ Then restart ComfyUI and reload the browser tab (Ctrl+F5 for a hard reload).
 
 ## Requirements
 
-Developed and tested on ComfyUI 0.49.1 with frontend 1.61.21. Other versions untested.
+Developed and tested on ComfyUI 0.49.2 with frontend 1.61.21. Other versions untested.
