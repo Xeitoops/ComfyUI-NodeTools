@@ -19,6 +19,7 @@ Written by AI.
 The English translation was written by AI.
 I made this plugin only because I didn't want to use a pile of keyboard shortcuts.
 
+- 1.0.9: Fixed multi-select / chain issues
 - 1.0.8: Added "Nested groups: prefer inner group" (Settings → Other → NodeTools; enabled by default)
 - 1.0.6:
   - Added "Highlight all input links" / "Highlight all output links"

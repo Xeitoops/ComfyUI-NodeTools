@@ -3,7 +3,7 @@
 import { app } from "../../scripts/app.js";
 
 const EXT_NAME = "ComfyUI.NodeInserter";
-const VERSION = "1.2.9";
+const VERSION = "1.3.0";
 const LOG = "[NodeInserter]";
 
 
@@ -2971,11 +2971,384 @@ function arm(nodes) {
 }
 
 
+function linkedChainOrder(nodes) {
+  const graph = app.graph;
+  const list = (nodes ?? []).filter(Boolean);
+  const n = list.length;
+  if (n < 2 || !graph) return null;
+  const byId = new Map(list.map((x) => [String(x.id), x]));
+  if (byId.size !== n) return null;
+  const next = new Map();
+  const prev = new Map();
+  for (const x of list) {
+    for (const s of x.inputs ?? []) {
+      const l = getLink(graph, s?.link);
+      if (!l) continue;
+      const src = String(l.origin_id);
+      const dst = String(l.target_id);
+      if (!byId.has(src) || !byId.has(dst)) return null;
+      if (byId.get(src) === byId.get(dst)) return null;
+      if (prev.has(dst) && prev.get(dst) !== src) return null;
+      if (next.has(src) && next.get(src) !== dst) return null;
+      prev.set(dst, src);
+      next.set(src, dst);
+    }
+    for (const s of x.outputs ?? []) {
+      for (const id of Array.isArray(s?.links) ? s.links : []) {
+        const l = getLink(graph, id);
+        if (!l) continue;
+        if (!byId.has(String(l.origin_id)) || !byId.has(String(l.target_id))) return null;
+      }
+    }
+  }
+  const heads = list.filter((x) => !prev.has(String(x.id)));
+  if (heads.length !== 1) return null;
+  const order = [];
+  const seen = new Set();
+  let cur = heads[0];
+  while (cur) {
+    if (seen.has(cur.id)) return null;
+    seen.add(cur.id);
+    order.push(cur);
+    cur = next.has(String(cur.id)) ? byId.get(next.get(String(cur.id))) : null;
+  }
+  if (order.length !== n) return null;
+  return order;
+}
+
+function copyChainRouteState(state) {
+  const copy = (m) => new Map([...m].map(([k, v]) => [k, new Set(v)]));
+  return {
+    usedIn: copy(state.usedIn),
+    usedOut: copy(state.usedOut),
+    claimedLinks: new Set(state.claimedLinks),
+  };
+}
+
+function restoreChainRouteState(state, snap) {
+  state.usedIn = snap.usedIn;
+  state.usedOut = snap.usedOut;
+  state.claimedLinks = snap.claimedLinks;
+}
+
+function chainLinkValid(fromNode, fromSlot, toNode, toSlot) {
+  const out = fromNode?.outputs?.[fromSlot];
+  const inp = toNode?.inputs?.[toSlot];
+  if (!out || !inp) return false;
+  const L = LG();
+  if (typeof L?.isValidConnection === "function") {
+    try {
+      return !!L.isValidConnection(out.type, inp.type);
+    } catch (err) {
+    }
+  }
+  return compatible(inp.type, out.type);
+}
+
+function tryLinkedChainRoute(nodes, dataType, state) {
+  const snap = copyChainRouteState(state);
+  const fail = (why, node) => {
+    restoreChainRouteState(state, snap);
+    return { ok: false, why, node };
+  };
+  const list = nodes ?? [];
+  const n = list.length;
+  if (n < 2) return fail("empty", null);
+  const head = list[0];
+  const tail = list[n - 1];
+  const inIdx = pickSlot(head, true, dataType, { used: getSet(state.usedIn, head), onlyFree: true });
+  if (inIdx < 0) return fail("no-in", head);
+  getSet(state.usedIn, head).add(inIdx);
+  const outIdx = pickSlot(tail, false, dataType, { used: getSet(state.usedOut, tail), onlyFree: true });
+  if (outIdx < 0) return fail("no-out", tail);
+  getSet(state.usedOut, tail).add(outIdx);
+  const boundaries = [];
+  let existing = 0;
+  for (let i = 0; i < n - 1; i++) {
+    const a = list[i];
+    const b = list[i + 1];
+    let chosen = null;
+    for (const s of a.outputs ?? []) {
+      for (const id of Array.isArray(s?.links) ? s.links : []) {
+        const l = getLink(app.graph, id);
+        if (!l || String(l.target_id) !== String(b.id)) continue;
+        if (state.claimedLinks.has(String(l.id))) continue;
+        if (getSet(state.usedOut, a).has(l.origin_slot)) continue;
+        if (getSet(state.usedIn, b).has(l.target_slot)) continue;
+        const outSlot = a.outputs?.[l.origin_slot];
+        const inSlot = b.inputs?.[l.target_slot];
+        if (!outSlot || !inSlot) continue;
+        const lt = linkTypeOf(l);
+        if (!compatible(dataType, lt) || !compatible(lt, dataType)) continue;
+        if (!compatible(dataType, outSlot.type) || !compatible(inSlot.type, dataType)) continue;
+        if (!chainLinkValid(a, l.origin_slot, b, l.target_slot)) continue;
+        chosen = l;
+        break;
+      }
+      if (chosen) break;
+    }
+    if (!chosen) return fail("no-link", b);
+    state.claimedLinks.add(String(chosen.id));
+    getSet(state.usedOut, a).add(chosen.origin_slot);
+    getSet(state.usedIn, b).add(chosen.target_slot);
+    boundaries.push({ from: a, to: b, link: chosen, outSlot: chosen.origin_slot, inSlot: chosen.target_slot });
+    existing++;
+  }
+  return { ok: true, inIdx, outIdx, boundaries, existing };
+}
+
+function validateChainRoute(src, srcSlot, dst, dstSlot, nodes, route) {
+  if (!route?.ok) return false;
+  if (!chainLinkValid(src, srcSlot, nodes[0], route.inIdx)) return false;
+  if (!chainLinkValid(nodes[nodes.length - 1], route.outIdx, dst, dstSlot)) return false;
+  return true;
+}
+
+function removeLinkHard(graph, id) {
+  const l = getLink(graph, id);
+  if (!l) return false;
+  let done = false;
+  try {
+    if (typeof graph.removeLink === "function") {
+      graph.removeLink(id);
+      done = true;
+    }
+  } catch (err) {
+  }
+  if (!done || getLink(graph, id)) {
+    try {
+      graph.getNodeById(l.target_id)?.disconnectInput?.(l.target_slot);
+    } catch (err) {
+    }
+  }
+  return !getLink(graph, id);
+}
+
+function rollbackChainInsert(graph, undo) {
+  for (let i = undo.length - 1; i >= 0; i--) {
+    const u = undo[i];
+    try {
+      if (u.kind === "new") {
+        if (getLink(graph, u.id)) removeLinkHard(graph, u.id);
+        continue;
+      }
+      const a = graph.getNodeById(u.originId);
+      const b = graph.getNodeById(u.targetId);
+      if (a && b) safeConnect(a, u.originSlot, b, u.targetSlot, u.parentId);
+    } catch (err) {
+      console.warn(LOG, "整串插入回滚失败", err);
+    }
+  }
+}
+
+function chainSkipWhy(s) {
+  if (s.why === "no-in") return `${nodeName(s.node)} 没有空的输入口`;
+  if (s.why === "no-out") return `${nodeName(s.node)} 没有空的输出口`;
+  if (s.why === "no-link") return `这串节点没有用同类型的已有连线把 ${nodeName(s.node)} 接上`;
+  if (s.why === "bad-type") return "端口类型对不上";
+  if (s.why === "empty") return "没有可串的节点";
+  return "找不到可以穿过去的空口";
+}
+
+function insertLinkedChain(order, link, g) {
+  const graph = app.graph;
+  if (!graph || !order?.length || !link) return false;
+  const prim = linkParts(link);
+  const origin = graph.getNodeById(prim.origin_id);
+  const target = graph.getNodeById(prim.target_id);
+  if (!origin || !target) {
+    toast("error", "这条线接不到两端节点", "可能指向子图的输入 / 输出，或连线已经失效，暂不支持插入。", 7000);
+    return false;
+  }
+  const inChain = new Set(order.map((n) => String(n.id)));
+  if (inChain.has(String(origin.id)) || inChain.has(String(target.id))) {
+    toast("warn", "不能把这串节点插进它自己的连线", "请点选区之外的一条线。", 6000);
+    return false;
+  }
+  const dataType = linkTypeOf(link);
+  const state = { usedIn: new Map(), usedOut: new Map(), claimedLinks: new Set() };
+  const primary = tryLinkedChainRoute(order, dataType, state);
+  if (!primary.ok || !validateChainRoute(origin, prim.origin_slot, target, prim.target_slot, order, primary)) {
+    const why = primary.ok ? "类型对不上" : chainSkipWhy(primary);
+    toast("error", "这串节点接不上这条线", `${why}。图没有改动。`, 8000);
+    return false;
+  }
+  const head = order[0];
+  const tail = order[order.length - 1];
+  const line = lineBelow(graph, target);
+  const extras = [];
+  const skipped = [];
+  eachLink(graph, (raw) => {
+    const l = linkParts(raw);
+    if (!l || l.id === undefined || l.id === null || l.id === prim.id) return;
+    if (l.origin_id === undefined || l.origin_id === null || l.target_id === undefined || l.target_id === null) return;
+    if (inChain.has(String(l.origin_id)) || inChain.has(String(l.target_id))) return;
+    const sameOrigin = String(l.origin_id) === String(prim.origin_id);
+    const sameTarget = String(l.target_id) === String(prim.target_id);
+    if (!sameOrigin && !sameTarget) return;
+    const sameOutSlot = sameOrigin && l.origin_slot === prim.origin_slot;
+    if (!sameOutSlot && line.size && !line.has(l.target_id)) return;
+    const parallel = sameOrigin && sameTarget;
+    const intoTarget = sameTarget && !sameOrigin;
+    const sameFanout = sameOutSlot && !sameTarget;
+    if (!parallel && !intoTarget && !sameFanout) return;
+    const src = graph.getNodeById(l.origin_id);
+    const dst = graph.getNodeById(l.target_id);
+    if (!src || !dst) return;
+    const type = linkTypeOf(l);
+    const from = `${nodeName(src)}.${slotLabel(src, l.origin_slot, false)}`;
+    const to = `${nodeName(dst)}.${slotLabel(dst, l.target_slot, true)}`;
+    const lp = { ...linkParts(l) };
+    if (sameOutSlot) {
+      if (!chainLinkValid(tail, primary.outIdx, dst, l.target_slot)) {
+        skipped.push({ type, from, to, why: "bad-type", node: tail });
+        return;
+      }
+      extras.push({ kind: "port", link: lp, src, dst, targetSlot: l.target_slot, tailIdx: primary.outIdx, type, from, to });
+      return;
+    }
+    const snap = copyChainRouteState(state);
+    const route = tryLinkedChainRoute(order, type, state);
+    if (!route.ok || !validateChainRoute(src, l.origin_slot, dst, l.target_slot, order, route)) {
+      const why = route.ok ? "bad-type" : route.why;
+      if (route.ok) restoreChainRouteState(state, snap);
+      skipped.push({ type, from, to, why, node: route.node });
+      return;
+    }
+    extras.push({ kind: "pass", link: lp, src, dst, targetSlot: l.target_slot, route, type, from, to });
+  });
+  let originalInternal = 0;
+  const internalIds = [];
+  eachLink(graph, (raw) => {
+    const l = linkParts(raw);
+    if (l && inChain.has(String(l.origin_id)) && inChain.has(String(l.target_id))) {
+      originalInternal++;
+      internalIds.push(l.id);
+    }
+  });
+  const beforeText = dumpText([origin, target, ...order], graph);
+  const undo = [];
+  let failure = null;
+  beginChange();
+  try {
+    try {
+      const add = (a, as, b, bs, parentId) => {
+        const l = safeConnect(a, as, b, bs, parentId);
+        if (l && l.id !== undefined && l.id !== null) undo.push({ kind: "new", id: l.id });
+        return l;
+      };
+      const drop = (lp) => {
+        if (!removeLinkHard(graph, lp.id)) throw new Error("断开原线失败");
+        undo.push({
+          kind: "old",
+          id: lp.id,
+          originId: lp.origin_id,
+          originSlot: lp.origin_slot,
+          targetId: lp.target_id,
+          targetSlot: lp.target_slot,
+          parentId: lp.parentId ?? null,
+        });
+      };
+      drop(prim);
+      if (!add(origin, prim.origin_slot, head, primary.inIdx, prim.parentId ?? null)) throw new Error("上游没接上");
+      if (!add(tail, primary.outIdx, target, prim.target_slot, null)) throw new Error("下游没接上");
+      let extraOk = 0;
+      for (const ex of extras) {
+        if (!removeLinkHard(graph, ex.link.id)) throw new Error("断开旁线失败");
+        undo.push({
+          kind: "old",
+          id: ex.link.id,
+          originId: ex.link.origin_id,
+          originSlot: ex.link.origin_slot,
+          targetId: ex.link.target_id,
+          targetSlot: ex.link.target_slot,
+          parentId: ex.link.parentId ?? null,
+        });
+        if (ex.kind === "port") {
+          if (!add(tail, ex.tailIdx, ex.dst, ex.targetSlot, null)) throw new Error("同上游口的旁线没接上");
+        } else {
+          if (!add(ex.src, ex.link.origin_slot, head, ex.route.inIdx, ex.link.parentId ?? null)) throw new Error("旁线没接进链头");
+          if (!add(tail, ex.route.outIdx, ex.dst, ex.targetSlot, null)) throw new Error("旁线没接回链尾");
+        }
+        extraOk++;
+      }
+      if (extraOk !== extras.length) throw new Error("旁线没全部接上");
+    } catch (err) {
+      failure = err;
+      rollbackChainInsert(graph, undo);
+    }
+    if (!failure) {
+      let prev = null;
+      for (let i = 0; i < order.length; i++) {
+        const n = order[i];
+        const inIdx = i === 0 ? primary.inIdx : primary.boundaries[i - 1].inSlot;
+        placeNode(n, origin, target, g?.x, g?.y, inIdx, prev);
+        prev = n;
+      }
+    }
+  } finally {
+    endChange();
+  }
+  if (failure) {
+    console.warn(LOG, "整串插入失败，已回滚", failure);
+    toast("error", "整串插入失败", `${String(failure?.message ?? failure)}。图已经还原。`, 9000);
+    return false;
+  }
+  graph.setDirtyCanvas?.(true, true);
+  app.canvas?.setDirty?.(true, true);
+  const bits = [`原有的内部连线保持不动`];
+  if (extras.length) bits.push(`顺路接上 ${extras.length} 条线`);
+  if (skipped.length) bits.push(`${skipped.length} 条旁线没动`);
+  const sec = [
+    `主线：${nodeTag(origin)}.out[${prim.origin_slot}] → ${nodeTag(target)}.in[${prim.target_slot}]（${dataType}）`,
+    `整串：${order.map((n) => nodeTag(n)).join(" → ")}（按已有连线方向）`,
+    `结果：串进 ${order.length} 个 · 原有内部线 ${originalInternal} 条全部保留 · 顺路 ${extras.length} 条 · 未动 ${skipped.length} 条`,
+    "",
+  ];
+  if (extras.length) {
+    sec.push("【整串一起穿过的旁线】");
+    for (const ex of extras) sec.push(`  ${ex.type}  ${ex.from} → ${ex.to}`);
+    sec.push("");
+  }
+  if (skipped.length) {
+    sec.push("【旁线没动】");
+    for (const s of skipped) sec.push(`  ${s.type ?? "?"}  ${s.from ?? "?"} → ${s.to ?? "?"}　${chainSkipWhy(s)}`);
+    sec.push("");
+  }
+  sec.push("【插入前】", beforeText, "", "【插入后】", dumpText([origin, target, ...order], graph));
+  const copied = publishReport(
+    "串联插入",
+    `${order.length} 个节点串进 ${nodeName(origin)} → ${nodeName(target)}`,
+    sec,
+  );
+  toast(
+    "success",
+    `已串联插入 ${order.length} 个节点`,
+    [
+      bits.join("　·　"),
+      copied ? "连线报告已复制到剪贴板" : "连线报告已写入控制台（F12）",
+    ].join("　·　"),
+    6000
+  );
+  console.log(LOG, "已连链整串插入完成", {
+    nodes: order.map((n) => nodeName(n)),
+    internalKept: originalInternal,
+    extras: extras.map((x) => `${x.type} ${x.from} → ${x.to}`),
+    skipped: skipped.length,
+  });
+  return true;
+}
+
 function applyInsert(targets, link, g) {
   if (targets.length === 1) {
       insertNodeIntoLink(targets[0], link, { gx: g.x, gy: g.y });
       return;
     }
+  const linkedChain = linkedChainOrder(targets);
+  if (linkedChain) {
+    insertLinkedChain(linkedChain, link, g);
+    return;
+  }
 
 
 
@@ -3236,14 +3609,32 @@ function plainNode(real, graph) {
     }
     out.links = [];
   };
+  n.clone = function () {
+    const c = plainNode(this, graph);
+    c.id = undefined;
+    c.pos = [this.pos[0] + 30, this.pos[1] + 30];
+    c.inputs = (this.inputs ?? []).map((x) => plainSlot(x, false));
+    c.outputs = (this.outputs ?? []).map((x) => plainSlot(x, true));
+    for (const inp of c.inputs) inp.link = null;
+    for (const out of c.outputs) out.links = [];
+    return c;
+  };
   return n;
 }
 
 function buildShadowGraph(real) {
   if (!real || !real.links || !Array.isArray(real._nodes)) return null;
+  let maxId = 0;
+  for (const n of real._nodes) {
+    const id = Number(n?.id);
+    if (Number.isFinite(id) && id > maxId) maxId = id;
+  }
   const graph = {
     id: "nri-preview-" + Math.random().toString(36).slice(2, 10),
-    state: { lastLinkId: real.state?.lastLinkId ?? real.last_link_id ?? 0 },
+    state: {
+      lastLinkId: real.state?.lastLinkId ?? real.last_link_id ?? 0,
+      lastNodeId: Math.max(maxId, Number(real.state?.lastNodeId) || 0, Number(real.last_node_id) || 0),
+    },
     links: new Map(),
     reroutes: real.reroutes,
     _nodes: [],
@@ -3282,6 +3673,23 @@ function buildShadowGraph(real) {
       if (x >= n.pos[0] && x <= n.pos[0] + n.size[0] && y >= n.pos[1] && y <= n.pos[1] + n.size[1]) return n;
     }
     return null;
+  };
+  graph.add = function (n) {
+    if (!n) return;
+    let id = Number(n.id);
+    if (!Number.isFinite(id) || id <= 0 || this._nodesById.has(n.id)) {
+      this.state.lastNodeId++;
+      while (this._nodesById.has(String(this.state.lastNodeId)) || this._nodesById.has(this.state.lastNodeId)) {
+        this.state.lastNodeId++;
+      }
+      id = this.state.lastNodeId;
+      n.id = String(id);
+    }
+    n.graph = this;
+    this._nodes.push(n);
+    this._nodesById.set(n.id, n);
+    if (Number(id) > this.state.lastNodeId) this.state.lastNodeId = Number(id);
+    return n;
   };
   graph.removeLink = function (id) {
     const link = this.links.get(id);
@@ -3387,8 +3795,8 @@ function dryRunInsert(targets, link, g) {
 
 function ghostLabel(gh) {
   const g = app.graph;
-  const a = g?.getNodeById?.(gh.origin);
-  const b = g?.getNodeById?.(gh.target);
+  const a = g?.getNodeById?.(gh.origin) ?? previewGhost?.ghostNodes?.[gh.origin];
+  const b = g?.getNodeById?.(gh.target) ?? previewGhost?.ghostNodes?.[gh.target];
   return `${nodeName(a)} → ${nodeName(b)}`;
 }
 
@@ -3504,7 +3912,7 @@ function addPlacementSetting() {
 function showPreviewBar(plan, apply) {
   closePreviewBar();
   ensureStyle();
-        previewGhost = { add: plan.add, del: plan.del, gapRefId: plan.gapRefId ?? null };
+        previewGhost = { add: plan.add, del: plan.del, gapRefId: plan.gapRefId ?? null, ghostNodes: plan.ghostNodes ?? null };
   previewHiddenIds = new Set(plan.del.map((gh) => gh.id));
   for (const gh of plan.del) gh.color = originalLinkColor(gh);
 
@@ -3753,8 +4161,8 @@ function drawPreviewGhosts(canvas, ctx) {
     ...previewGhost.add.map((gh) => ({ gh, isAdd: true })),
   ];
   for (const { gh, isAdd } of allGhosts) {
-    const a = graph.getNodeById?.(gh.origin);
-    const b = graph.getNodeById?.(gh.target);
+    const a = graph.getNodeById?.(gh.origin) ?? previewGhost?.ghostNodes?.[gh.origin];
+    const b = graph.getNodeById?.(gh.target) ?? previewGhost?.ghostNodes?.[gh.target];
     if (!a || !b) continue;
             const s = gh.originSlot >= 0 ? estimateSlotPos(a, gh.originSlot, false, gapRef) : null;
     const t = gh.targetSlot >= 0 ? estimateSlotPos(b, gh.targetSlot, true, gapRef) : null;
@@ -3911,6 +4319,12 @@ const EN_TEXT = {
     "It may point at a subgraph port, or the link is stale. Inserting is not supported here.",
   "不能插在自己所在的那条线上": "Cannot insert into a link that touches this node",
   "换一个节点或者换一条线。": "Pick another node, or another link.",
+  "不能把这串节点插进它自己的连线": "Cannot insert this chain into its own link",
+  "请点选区之外的一条线。": "Pick a link outside the selection.",
+  "这串节点接不上这条线": "This chain cannot be inserted into this link",
+  "整串插入失败": "Chain insert failed",
+  "整串一起穿过的旁线": "Sibling links routed through the whole chain",
+  "旁线没动": "Sibling links left unchanged",
   "上游没接上，已还原原来的连线": "Upstream failed — the original link was restored",
   "这条线的类型可能不被这个节点接受。": "This node may not accept this link type.",
   "下游没接上": "Downstream not connected",
@@ -3980,6 +4394,8 @@ const EN_TEXT = {
   "【新节点仍然空着的口】": "【Ports still empty on the new node】",
   "【跳过：新节点没有对应的空口】": "【Skipped: no matching port on the new node】",
   "【等你确认的兄弟线】": "【Sibling links awaiting confirmation】",
+  "【整串一起穿过的旁线】": "【Sibling links routed through the whole chain】",
+  "【旁线没动】": "【Sibling links left unchanged】",
   "【直连回去的线】": "【Links reconnected directly】",
 
 
@@ -4019,6 +4435,13 @@ const EN_RULES = [
   [/^接上了 (\d+) \/ (\d+) 条$/, "Connected $1 / $2 links"],
   [/^已串联插入 (\d+) 个节点$/, "Inserted $1 nodes as a chain"],
   [/^串联插入到 (\d+) \/ (\d+) 个$/, "Chained $1 / $2 nodes"],
+  [/^(.+) 没有空的输入口$/, "$1 has no free input port"],
+  [/^(.+) 没有空的输出口$/, "$1 has no free output port"],
+  [/^这串节点没有用同类型的已有连线把 (.+) 接上$/, "This chain has no existing link of the same type connected to $1"],
+  [/^(.+)。图没有改动。$/, "$1. Graph unchanged."],
+  [/^(.+)。图已经还原。$/, "$1. Graph restored."],
+  [/^原有的内部连线保持不动$/, "Existing links inside the chain were left untouched"],
+  [/^(\d+) 条旁线没动$/, "$1 sibling links left unchanged"],
   [/^(.+) 接不上这条线的上游$/, "$1 has no port for the upstream side"],
   [/^(.+) 接不上这条线的下游$/, "$1 has no port for the downstream side"],
   [/^(.+) 的类型对不上这条线$/, "$1 has no matching port type for this link"],

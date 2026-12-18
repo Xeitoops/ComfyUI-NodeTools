@@ -3,7 +3,7 @@
 import { app } from "../../scripts/app.js";
 
 const EXT_NAME = "ComfyUI.NodeReplacer";
-const VERSION = "1.2.10";
+const VERSION = "1.6.0";
 const LOG = "[NodeReplacer]";
 
 
@@ -863,6 +863,126 @@ function previewReplace(oldNode, newNode, note) {
   return true;
 }
 
+function previewAction(dryRun, apply, targetIds, gapRefId) {
+  const P = ntPreview();
+  if (!P || !P.on || !P.on()) return apply();
+  let plan = null;
+  let dry = null;
+  try {
+    plan = P.dryRun((clone) => {
+      dry = dryRun(clone);
+    });
+  } catch (err) {
+    console.warn(LOG, "预览：空跑出错，这次直接执行", err);
+    plan = null;
+  }
+  if (!plan || dry === false || (!plan.add.length && !plan.del.length)) return apply();
+  if (dry && typeof dry === "object" && dry.ghostNodes) plan.ghostNodes = dry.ghostNodes;
+  plan.targetIds = targetIds ?? [];
+  plan.gapRefId = gapRefId ?? null;
+  P.show(plan, () => {
+    const kept = P.captureKept ? P.captureKept(plan.targetIds) : null;
+    apply();
+    if (kept && P.restoreKept) P.restoreKept(kept);
+  });
+  return true;
+}
+
+function previewExistingChain(chain, oldNode) {
+  const ids = [oldNode.id, ...chain.map((n) => n.id)];
+  return previewAction(
+    (clone) => {
+      const a = clone.getNodeById(oldNode.id);
+      const list = chain.map((n) => clone.getNodeById(n.id));
+      if (!a || list.some((n) => !n)) return false;
+      return replaceWithChain(a, list);
+    },
+    () => replaceWithChain(oldNode, chain),
+    ids,
+    oldNode.id,
+  );
+}
+
+function previewChainReplace(chainNodes, oldNode) {
+  const ids = [oldNode.id, ...chainNodes.map((n) => n.id)];
+  return previewAction(
+    (clone) => {
+      const a = clone.getNodeById(oldNode.id);
+      const list = chainNodes.map((n) => clone.getNodeById(n.id));
+      if (!a || list.some((n) => !n)) return false;
+      return chainReplace(list, a);
+    },
+    () => chainReplace(chainNodes, oldNode),
+    ids,
+    oldNode.id,
+  );
+}
+
+function previewAttachedChain(chain, oldNode) {
+  const ids = [oldNode.id, ...chain.map((n) => n.id)];
+  return previewAction(
+    (clone) => {
+      const a = clone.getNodeById(oldNode.id);
+      const list = chain.map((n) => clone.getNodeById(n.id));
+      if (!a || list.some((n) => !n)) return false;
+      return rotateAttachedChain(list, a);
+    },
+    () => rotateAttachedChain(chain, oldNode),
+    ids,
+    oldNode.id,
+  );
+}
+
+function previewMergeReplace(nodes, newNode) {
+  const ids = [newNode.id, ...nodes.map((n) => n.id)];
+  return previewAction(
+    (clone) => {
+      const a = clone.getNodeById(newNode.id);
+      const list = nodes.map((n) => clone.getNodeById(n.id));
+      if (!a || list.some((n) => !n)) return false;
+      return mergeReplace(list, a);
+    },
+    () => mergeReplace(nodes, newNode),
+    ids,
+    newNode.id,
+  );
+}
+
+function previewBatchReplace(oldNodes, protoNode) {
+  const ids = [protoNode.id, ...oldNodes.map((n) => n.id)];
+  return previewAction(
+    (clone) => {
+      const a = clone.getNodeById(protoNode.id);
+      const list = oldNodes.map((n) => clone.getNodeById(n.id));
+      if (!a || list.some((n) => !n)) return false;
+      const before = new Set((clone._nodes ?? []).map((n) => String(n.id)));
+      batchReplace(list, a);
+      const ghostNodes = {};
+      for (const n of clone._nodes ?? []) {
+        if (!before.has(String(n.id))) ghostNodes[n.id] = n;
+      }
+      return { ghostNodes };
+    },
+    () => batchReplace(oldNodes, protoNode),
+    ids,
+    protoNode.id,
+  );
+}
+
+function previewSwapOrder(a, b) {
+  return previewAction(
+    (clone) => {
+      const x = clone.getNodeById(a.id);
+      const y = clone.getNodeById(b.id);
+      if (!x || !y) return false;
+      return swapOrder(x, y);
+    },
+    () => swapOrder(a, b),
+    [a.id, b.id],
+    a.id,
+  );
+}
+
 
 function executeReplace(oldNode, newNode, snap, plan, note) {
   const graph = app.graph;
@@ -1041,10 +1161,10 @@ function executeReplace(oldNode, newNode, snap, plan, note) {
     app.canvas?.setDirty?.(true, true);
 
     try {
-      app.canvas?.selectNode?.(newNode, false);
+      if (!previewDryRun()) app.canvas?.selectNode?.(newNode, false);
     } catch (err) {
       try {
-        if (app.canvas) app.canvas.selected_nodes = { [newNode.id]: newNode };
+        if (!previewDryRun() && app.canvas) app.canvas.selected_nodes = { [newNode.id]: newNode };
       } catch (err2) {
               }
     }
@@ -1353,7 +1473,13 @@ function showArmedBar(oldNodes) {
       ? names.join("、")
       : `${names.slice(0, 2).join("、")} 等 ${names.length} 个`;
 
-  const chainHint = oldNodes.length > 1 ? tr("　·　多个节点将按从左到右串成一条链") : "";
+  const attached = oldNodes.length > 1 && !pureChainOrder(oldNodes, app.graph)
+    ? attachedChainOrder(oldNodes, app.graph)
+    : null;
+  const asAttached = !!attached;
+  const chainHint = oldNodes.length > 1
+    ? tr(asAttached ? "　·　多个节点将作为一整串调换顺序" : "　·　多个节点将按从左到右串成一条链")
+    : "";
 
   const bar = document.createElement("div");
   bar.id = BAR_ID;
@@ -1534,8 +1660,8 @@ function askMode(nodes, newNode, at) {
   
   const run = (which) => {
     closeChoice();
-    if (which === "merge") mergeReplace(nodes, newNode);
-    else batchReplace(nodes, newNode);
+    if (which === "merge") previewMergeReplace(nodes, newNode);
+    else previewBatchReplace(nodes, newNode);
   };
 
   const onDown = (e) => {
@@ -1718,7 +1844,7 @@ function arm(contextNode) {
       if (olds.length === 2 && orderPair(olds[0], olds[1], app.graph)) {
         const [x, y] = olds;
         disarm();
-        swapOrder(x, y);
+        previewSwapOrder(x, y);
       }
       return;
     }
@@ -1761,9 +1887,40 @@ function routeReplace(olds, clicked, at) {
   if (olds.length > 1) {
     const oldLinks = olds.reduce((sum, n) => sum + linkCountOf(n), 0);
 
+    const linkedChain = pureChainOrder(olds, app.graph);
+    if (linkedChain) {
+      if (linkCountOf(clicked) === 0) {
+        toast("warn", "要替换的节点没有连线", "这串节点没有可接管的对外连线。图没有改动。", 6000);
+        return false;
+      }
+      return previewExistingChain(linkedChain, clicked);
+    }
+
+    const attachedChain = attachedChainOrder(olds, app.graph);
+    if (attachedChain) {
+      if (attachedRotatePlan(attachedChain, clicked, app.graph)) {
+        return previewAttachedChain(attachedChain, clicked);
+      }
+      if (attachedAcrossGate(attachedChain, clicked, app.graph)) {
+        return previewAttachedAcross(attachedChain, clicked);
+      }
+      if (attachedChainTouch(attachedChain, clicked, app.graph)) {
+        toast("warn", "这串节点换不了顺序", "它们和所点的节点端口对不上，或旁边还挂着别的线；图没有改动。", 9000);
+        return false;
+      }
+      if (attachedChainPlugged(attachedChain, app.graph) && linkCountOf(clicked) > 0) {
+        toast(
+          "warn",
+          "这串节点已经接在主线上了",
+          "只能和它紧挨着的前后节点整串调换顺序；这次没动图。",
+          9000,
+        );
+        return false;
+      }
+    }
 
     if (oldLinks === 0 && linkCountOf(clicked) > 0) {
-      return chainReplace(olds, clicked);
+      return previewChainReplace(olds, clicked);
     }
 
 
@@ -1805,8 +1962,7 @@ function routeReplace(olds, clicked, at) {
 
 
     if (orderPair(a, b, app.graph)) {
-      swapOrder(a, b);
-      return true;
+      return previewSwapOrder(a, b);
     }
 
     askDirection(a, b, at);
@@ -2078,6 +2234,806 @@ function topUpOutputs(newNode, snap, graph, excludeIds) {
 }
 
 
+function pureChainOrder(nodes, graph) {
+  const list = (nodes ?? []).filter(Boolean);
+  const n = list.length;
+  if (n < 2 || !graph) return null;
+  const byId = new Map(list.map((x) => [String(x.id), x]));
+  if (byId.size !== n) return null;
+  const next = new Map();
+  const prev = new Map();
+  for (const x of list) {
+    for (const s of x.inputs ?? []) {
+      const l = getLink(graph, s?.link);
+      if (!l) continue;
+      const src = String(l.origin_id);
+      const dst = String(l.target_id);
+      const inside = byId.has(src) && byId.has(dst);
+      if (!inside) return null;
+      if (byId.get(src) === byId.get(dst)) return null;
+      if (prev.has(dst) && prev.get(dst) !== src) return null;
+      if (next.has(src) && next.get(src) !== dst) return null;
+      prev.set(dst, src);
+      next.set(src, dst);
+    }
+    for (const s of x.outputs ?? []) {
+      for (const id of Array.isArray(s?.links) ? s.links : []) {
+        const l = getLink(graph, id);
+        if (!l) continue;
+        if (!byId.has(String(l.origin_id)) || !byId.has(String(l.target_id))) return null;
+      }
+    }
+  }
+  const heads = list.filter((x) => !prev.has(String(x.id)));
+  if (heads.length !== 1) return null;
+  const order = [];
+  const seen = new Set();
+  let cur = heads[0];
+  while (cur) {
+    if (seen.has(cur.id)) return null;
+    seen.add(cur.id);
+    order.push(cur);
+    cur = next.has(String(cur.id)) ? byId.get(next.get(String(cur.id))) : null;
+  }
+  if (order.length !== n) return null;
+  return order;
+}
+
+function firstOpenSlot(node, isInput, type, used) {
+  const slots = (isInput ? node?.inputs : node?.outputs) ?? [];
+  for (let i = 0; i < slots.length; i++) {
+    const s = slots[i];
+    if (!s || used?.has(i)) continue;
+    if (!compatible(s.type, type)) continue;
+    const busy = isInput
+      ? s.link !== null && s.link !== undefined
+      : (s.links?.length ?? 0) > 0;
+    if (busy) continue;
+    return i;
+  }
+  return -1;
+}
+
+function attachedChainOrder(nodes, graph) {
+  const list = (nodes ?? []).filter(Boolean);
+  const n = list.length;
+  if (n < 2 || !graph) return null;
+  const byId = new Map(list.map((x) => [String(x.id), x]));
+  if (byId.size !== n) return null;
+  const next = new Map();
+  const prev = new Map();
+  for (const x of list) {
+    const xid = String(x.id);
+    for (const s of x.inputs ?? []) {
+      const l = getLink(graph, s?.link);
+      if (!l || String(l.target_id) !== xid) continue;
+      const src = String(l.origin_id);
+      if (!byId.has(src)) continue;
+      if (src === xid) return null;
+      const p = prev.get(xid);
+      if (p !== undefined && p !== src) return null;
+      prev.set(xid, src);
+    }
+    for (const s of x.outputs ?? []) {
+      for (const id of Array.isArray(s?.links) ? s.links : []) {
+        const l = getLink(graph, id);
+        if (!l || String(l.origin_id) !== xid) continue;
+        const dst = String(l.target_id);
+        if (!byId.has(dst)) continue;
+        if (dst === xid) return null;
+        const q = next.get(xid);
+        if (q !== undefined && q !== dst) return null;
+        next.set(xid, dst);
+      }
+    }
+  }
+  const heads = list.filter((x) => !prev.has(String(x.id)));
+  if (heads.length !== 1) return null;
+  const order = [];
+  const seen = new Set();
+  let cur = heads[0];
+  while (cur) {
+    const cid = String(cur.id);
+    if (seen.has(cid)) return null;
+    seen.add(cid);
+    order.push(cur);
+    const nx = next.get(cid);
+    cur = nx !== undefined ? byId.get(nx) : null;
+  }
+  if (order.length !== n) return null;
+  return order;
+}
+
+function attachedChainPlugged(chain, graph) {
+  if (!chain?.length || !graph) return false;
+  const ids = new Set(chain.map((n) => String(n.id)));
+  let hasIn = false;
+  let hasOut = false;
+  for (const x of chain) {
+    for (const s of x.inputs ?? []) {
+      const l = getLink(graph, s?.link);
+      if (l && !ids.has(String(l.origin_id))) hasIn = true;
+    }
+    for (const s of x.outputs ?? []) {
+      for (const id of Array.isArray(s?.links) ? s.links : []) {
+        const l = getLink(graph, id);
+        if (l && !ids.has(String(l.target_id))) hasOut = true;
+      }
+    }
+  }
+  return hasIn && hasOut;
+}
+
+function attachedRotateOrder(chain, clicked, graph) {
+  if (!chain || chain.length < 2 || !clicked || !graph) return null;
+  if (chain.some((n) => String(n.id) === String(clicked.id))) return null;
+  const group = attachedChainOrder([...chain, clicked], graph);
+  if (!group || group.length !== chain.length + 1) return null;
+  const at = group.findIndex((n) => String(n.id) === String(clicked.id));
+  if (at !== 0 && at !== group.length - 1) return null;
+  return { group, at };
+}
+
+function rotateInRecords(node, graph) {
+  const out = [];
+  (node.inputs ?? []).forEach((s, i) => {
+    const l = getLink(graph, s?.link);
+    if (!l || String(l.target_id) !== String(node.id)) return;
+    out.push({ slot: i, name: s?.name, type: s?.type ?? l.type ?? "*", link: l });
+  });
+  return out;
+}
+
+function rotateOutRecords(node, graph) {
+  const out = [];
+  (node.outputs ?? []).forEach((s, i) => {
+    for (const id of Array.isArray(s?.links) ? s.links : []) {
+      const l = getLink(graph, id);
+      if (!l || String(l.origin_id) !== String(node.id)) continue;
+      out.push({ slot: i, name: s?.name, type: s?.type ?? l.type ?? "*", link: l });
+    }
+  });
+  return out;
+}
+
+function rotatePickSlot(cands, used, type, name) {
+  let loose = -1;
+  for (let i = 0; i < cands.length; i++) {
+    if (used.has(i)) continue;
+    const c = cands[i];
+    if (!compatible(c.type, type)) continue;
+    if (name !== undefined && name !== null && c.name === name) return i;
+    if (loose < 0) loose = i;
+  }
+  return loose;
+}
+
+function rotateDistinctSlots(records) {
+  const out = [];
+  const seen = new Set();
+  for (const r of records) {
+    if (seen.has(r.slot)) continue;
+    seen.add(r.slot);
+    out.push({ slot: r.slot, name: r.name, type: r.type });
+  }
+  return out;
+}
+
+function attachedRotatePlan(chain, clicked, graph) {
+  const ord = attachedRotateOrder(chain, clicked, graph);
+  if (!ord) return null;
+  const group = ord.group;
+  const n = group.length;
+  const up = ord.at === 0;
+  const ids = new Set(group.map((x) => String(x.id)));
+  for (let i = 0; i < n; i++) {
+    for (const r of rotateInRecords(group[i], graph)) {
+      const inner = ids.has(String(r.link.origin_id));
+      if (inner ? i === 0 : i !== 0) return null;
+    }
+    for (const r of rotateOutRecords(group[i], graph)) {
+      const inner = ids.has(String(r.link.target_id));
+      if (inner ? i === n - 1 : i !== n - 1) return null;
+    }
+  }
+  const x = group[up ? 0 : n - 1];
+  const rest = up ? group.slice(1) : group.slice(0, n - 1);
+  const head = rest[0];
+  const tail = rest[rest.length - 1];
+  const xIn = rotateInRecords(x, graph);
+  const xOut = rotateOutRecords(x, graph);
+  const headIn = rotateInRecords(head, graph);
+  const tailOut = rotateOutRecords(tail, graph);
+  const xOutSlots = rotateDistinctSlots(xOut);
+  const tailSlots = rotateDistinctSlots(tailOut);
+  const m = xIn.length;
+  if (!m || headIn.length !== m || xOutSlots.length !== m || tailSlots.length !== m) return null;
+  const removes = new Set();
+  const adds = [];
+  if (up) {
+    const usedHead = new Set();
+    for (const r of xIn) {
+      const k = rotatePickSlot(headIn, usedHead, r.type, r.name);
+      if (k < 0) return null;
+      usedHead.add(k);
+      adds.push({ fromId: r.link.origin_id, fromSlot: r.link.origin_slot, toId: head.id, toSlot: headIn[k].slot });
+      removes.add(r.link.id);
+    }
+    for (const r of xOut) removes.add(r.link.id);
+    const usedOut = new Set();
+    const wrapPick = [];
+    for (const s of xOutSlots) {
+      const k = rotatePickSlot(tailSlots, usedOut, s.type, s.name);
+      if (k < 0) return null;
+      usedOut.add(k);
+      wrapPick.push({ out: s, tail: tailSlots[k] });
+    }
+    for (const r of tailOut) {
+      const pair = wrapPick.find((p) => p.tail.slot === r.slot);
+      adds.push({ fromId: x.id, fromSlot: pair.out.slot, toId: r.link.target_id, toSlot: r.link.target_slot });
+      removes.add(r.link.id);
+    }
+    const usedTail = new Set();
+    for (const r of xIn) {
+      const k = rotatePickSlot(tailSlots, usedTail, r.type, r.name);
+      if (k < 0) return null;
+      usedTail.add(k);
+      adds.push({ fromId: tail.id, fromSlot: tailSlots[k].slot, toId: x.id, toSlot: r.slot });
+    }
+  } else {
+    const usedX = new Set();
+    for (const r of headIn) {
+      const k = rotatePickSlot(xIn, usedX, r.type, r.name);
+      if (k < 0) return null;
+      usedX.add(k);
+      adds.push({ fromId: r.link.origin_id, fromSlot: r.link.origin_slot, toId: x.id, toSlot: xIn[k].slot });
+      removes.add(r.link.id);
+    }
+    for (const r of xOut) removes.add(r.link.id);
+    for (const r of tailOut) removes.add(r.link.id);
+    for (const r of xIn) removes.add(r.link.id);
+    const usedHead = new Set();
+    for (const r of headIn) {
+      const k = rotatePickSlot(xOutSlots, usedHead, r.type, r.name);
+      if (k < 0) return null;
+      usedHead.add(k);
+      adds.push({ fromId: x.id, fromSlot: xOutSlots[k].slot, toId: head.id, toSlot: r.slot });
+    }
+    const usedTail = new Set();
+    for (const s of xOutSlots) {
+      const k = rotatePickSlot(tailSlots, usedTail, s.type, s.name);
+      if (k < 0) return null;
+      usedTail.add(k);
+      for (const r of xOut) {
+        if (r.slot !== s.slot) continue;
+        adds.push({ fromId: tail.id, fromSlot: tailSlots[k].slot, toId: r.link.target_id, toSlot: r.link.target_slot });
+      }
+    }
+  }
+  return { up, at: ord.at, group, head, tail, x, removes: [...removes], adds };
+}
+
+function attachedChainTouch(chain, clicked, graph) {
+  if (!chain?.length || !clicked || !graph) return false;
+  const headId = String(chain[0].id);
+  const tailId = String(chain[chain.length - 1].id);
+  for (const s of clicked.outputs ?? []) {
+    for (const id of Array.isArray(s?.links) ? s.links : []) {
+      const l = getLink(graph, id);
+      if (l && String(l.target_id) === headId) return true;
+    }
+  }
+  for (const s of clicked.inputs ?? []) {
+    const l = getLink(graph, s?.link);
+    if (l && String(l.origin_id) === tailId) return true;
+  }
+  return false;
+}
+
+function captureIncidentLinks(graph, nodes) {
+  const seen = new Set();
+  const list = [];
+  for (const n of nodes ?? []) {
+    if (!n || n.id === null || n.id === undefined || seen.has(String(n.id))) continue;
+    seen.add(String(n.id));
+    list.push(n);
+  }
+  const links = [];
+  const seenL = new Set();
+  const grab = (id) => {
+    if (id === null || id === undefined || seenL.has(id)) return;
+    const l = getLink(graph, id);
+    if (!l) return;
+    seenL.add(id);
+    links.push({ id: l.id, origin_id: l.origin_id, origin_slot: l.origin_slot, target_id: l.target_id, target_slot: l.target_slot, type: l.type, parentId: l.parentId ?? null });
+  };
+  for (const n of list) {
+    for (const s of n.inputs ?? []) grab(s?.link);
+    for (const s of n.outputs ?? []) for (const id of Array.isArray(s?.links) ? s.links : []) grab(id);
+  }
+  return { nodes: list, links };
+}
+
+function restoreIncidentLinks(graph, snap) {
+  if (!graph || !snap) return;
+  for (const n of snap.nodes) {
+    for (let i = (n.inputs ?? []).length - 1; i >= 0; i--) {
+      try { if (n.inputs[i]?.link !== null && n.inputs[i]?.link !== undefined) n.disconnectInput?.(i); } catch (err) {}
+    }
+    for (let i = (n.outputs ?? []).length - 1; i >= 0; i--) {
+      try { if ((n.outputs[i]?.links?.length ?? 0) > 0) n.disconnectOutput?.(i); } catch (err) {}
+    }
+  }
+  for (const l of snap.links) {
+    const src = graph.getNodeById(l.origin_id);
+    const dst = graph.getNodeById(l.target_id);
+    if (!src || !dst) continue;
+    try { src.connect(l.origin_slot, dst, l.target_slot); } catch (err) {}
+  }
+}
+
+function rotateAttachedChain(chainNodes, clickedNode) {
+  const graph = app.graph;
+  if (!graph || !clickedNode || !chainNodes?.length) return false;
+  const chain = attachedChainOrder(chainNodes, graph);
+  if (!chain) return false;
+  const plan = attachedRotatePlan(chain, clickedNode, graph);
+  if (!plan) return false;
+  const group = plan.group;
+  const beforeText = dumpText([...group], graph);
+  const snap = captureIncidentLinks(graph, group);
+  const posBefore = group.map((n) => [n.pos[0], n.pos[1]]);
+  const afterOrder = plan.up
+    ? [...group.slice(1), group[0]]
+    : [group[group.length - 1], ...group.slice(0, group.length - 1)];
+  beginChange();
+  try {
+    try {
+      for (const id of plan.removes) {
+        const l = getLink(graph, id);
+        if (!l) continue;
+        const tgt = graph.getNodeById(l.target_id);
+        if (!tgt) throw new Error("下游节点不存在");
+        tgt.disconnectInput(l.target_slot);
+      }
+      for (const a of plan.adds) {
+        const src = graph.getNodeById(a.fromId);
+        const dst = graph.getNodeById(a.toId);
+        if (!src || !dst) throw new Error("节点不存在");
+        src.connect(a.fromSlot, dst, a.toSlot);
+        const nl = getLink(graph, dst.inputs?.[a.toSlot]?.link);
+        if (
+          !nl
+          || String(nl.origin_id) !== String(a.fromId)
+          || Number(nl.origin_slot) !== Number(a.fromSlot)
+          || String(nl.target_id) !== String(a.toId)
+          || Number(nl.target_slot) !== Number(a.toSlot)
+        ) throw new Error("连接没接上");
+      }
+      for (const id of plan.removes) {
+        if (getLink(graph, id)) throw new Error("旧线没清干净");
+      }
+      for (let i = 0; i < afterOrder.length; i++) {
+        afterOrder[i].pos[0] = posBefore[i][0];
+        afterOrder[i].pos[1] = posBefore[i][1];
+      }
+    } catch (err) {
+      restoreIncidentLinks(graph, snap);
+      for (let i = 0; i < group.length; i++) {
+        group[i].pos[0] = posBefore[i][0];
+        group[i].pos[1] = posBefore[i][1];
+        group[i].setDirtyCanvas?.(true, true);
+      }
+      graph.setDirtyCanvas?.(true, true);
+      app.canvas?.setDirty?.(true, true);
+      console.warn(LOG, "整串调顺序：执行失败，已回滚", err);
+      toast("error", "整串调序失败", "执行中出错，图已还原。", 8000);
+      return false;
+    }
+    const nowSet = new Set();
+    for (const node of group) {
+      for (const s of node.inputs ?? []) {
+        const l = getLink(graph, s?.link);
+        if (l) nowSet.add(`${l.origin_id}.${l.origin_slot}>${l.target_id}.${l.target_slot}`);
+      }
+      for (const s of node.outputs ?? []) {
+        for (const id of Array.isArray(s?.links) ? s.links : []) {
+          const l = getLink(graph, id);
+          if (l) nowSet.add(`${l.origin_id}.${l.origin_slot}>${l.target_id}.${l.target_slot}`);
+        }
+      }
+    }
+    let kept = 0;
+    for (const l of snap.links) {
+      if (nowSet.has(`${l.origin_id}.${l.origin_slot}>${l.target_id}.${l.target_slot}`)) kept++;
+    }
+    const moved = plan.removes.length;
+    const flow = group.map((n) => `${displayName(n)}#${n.id}`).join(" → ");
+    const flowAfter = afterOrder.map((n) => `${displayName(n)}#${n.id}`).join(" → ");
+    for (const n of group) n.setDirtyCanvas?.(true, true);
+    graph.setDirtyCanvas?.(true, true);
+    app.canvas?.setDirty?.(true, true);
+    try {
+      if (!previewDryRun()) app.canvas?.selectNode?.(clickedNode, false);
+    } catch (err) {
+    }
+    const parts = [
+      `${flow} ⇒ ${flowAfter}`,
+      `整串 ${chain.length} 个和所点节点换了顺序`,
+      `改接 ${moved} 条`,
+      `链内保留 ${kept} 条`,
+    ];
+    publishReport("整串调序", `${displayName(clickedNode)} 与整串 ${chain.length} 个换了顺序：${flow} ⇒ ${flowAfter}`, [
+      `结果：改接 ${moved} 条边界线 · 链内保留 ${kept} 条 · 全部节点仍在线里`,
+      "",
+      "【交换前】",
+      beforeText,
+      "【交换后】",
+      dumpText([...group], graph),
+    ]);
+    toast("success", "顺序已对调", parts.join(" · "), 8000);
+    console.log(LOG, "整串调顺序", { chain: chain.map(displayName), clicked: displayName(clickedNode), at: plan.at });
+    return true;
+  } catch (err) {
+    console.error(LOG, "整串调顺序出错", err);
+    toast("error", "整串调序失败", String(err?.message ?? err));
+    return false;
+  } finally {
+    endChange();
+  }
+}
+
+function attachedAcrossGate(chain, clicked, graph) {
+  if (!chain || chain.length < 2 || !clicked || !graph) return false;
+  if (chain.some((n) => String(n.id) === String(clicked.id))) return false;
+  if (attachedRotatePlan(chain, clicked, graph)) return false;
+  return isUpstreamOf(chain[chain.length - 1], clicked, graph);
+}
+
+function acrossReachSet(start, graph, reverse) {
+  const seen = new Set();
+  const stack = [start];
+  while (stack.length) {
+    const n = stack.pop();
+    if (!n) continue;
+    const id = String(n.id);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    if (!reverse) {
+      for (const s of n.outputs ?? []) {
+        for (const lid of Array.isArray(s?.links) ? s.links : []) {
+          const l = getLink(graph, lid);
+          if (l) stack.push(graph.getNodeById(l.target_id));
+        }
+      }
+    } else {
+      for (const s of n.inputs ?? []) {
+        const l = getLink(graph, s?.link);
+        if (l) stack.push(graph.getNodeById(l.origin_id));
+      }
+    }
+  }
+  return seen;
+}
+
+function acrossNodesBetween(from, to, graph, exclude) {
+  if (!from || !to || !graph) return [];
+  const fwd = acrossReachSet(from, graph, false);
+  const bwd = acrossReachSet(to, graph, true);
+  const mids = new Set();
+  for (const id of fwd) {
+    if (!bwd.has(id) || exclude.has(id)) continue;
+    mids.add(id);
+  }
+  const ordered = [];
+  const seen = new Set([String(from.id)]);
+  const queue = [from];
+  while (queue.length) {
+    const n = queue.shift();
+    for (const s of n.outputs ?? []) {
+      for (const lid of Array.isArray(s?.links) ? s.links : []) {
+        const l = getLink(graph, lid);
+        const t = l ? graph.getNodeById(l.target_id) : null;
+        if (!t) continue;
+        const id = String(t.id);
+        if (seen.has(id)) continue;
+        seen.add(id);
+        if (mids.has(id)) ordered.push(t);
+        if (!exclude.has(id)) queue.push(t);
+      }
+    }
+  }
+  return ordered;
+}
+
+function attachedAcrossTargets(chain, clicked, graph) {
+  const exclude = new Set([...chain, clicked].map((n) => String(n.id)));
+  const mids = acrossNodesBetween(chain[chain.length - 1], clicked, graph, exclude);
+  return { mids, all: [...chain, clicked, ...mids] };
+}
+
+function previewAttachedAcross(chain, oldNode) {
+  const inv = attachedAcrossTargets(chain, oldNode, app.graph);
+  const ids = [oldNode.id, ...chain.map((n) => n.id), ...inv.mids.map((n) => n.id)];
+  return previewAction(
+    (clone) => {
+      const a = clone.getNodeById(oldNode.id);
+      const list = chain.map((n) => clone.getNodeById(n.id));
+      if (!a || list.some((n) => !n)) return false;
+      return swapAttachedAcross(list, a);
+    },
+    () => swapAttachedAcross(chain, oldNode),
+    ids,
+    oldNode.id,
+  );
+}
+
+function swapAttachedAcross(chainNodes, clickedNode) {
+  const graph = app.graph;
+  if (!graph || !clickedNode || !chainNodes?.length) return false;
+  const chain = attachedChainOrder(chainNodes, graph);
+  if (!chain || !attachedAcrossGate(chain, clickedNode, graph)) return false;
+  const tail = chain[chain.length - 1];
+  const beforeText = dumpText([...chain, clickedNode], graph);
+  const inv = attachedAcrossTargets(chain, clickedNode, graph);
+  const posBefore = inv.all.map((n) => [n.pos[0], n.pos[1]]);
+  const snap = captureIncidentLinks(graph, inv.all);
+  beginChange();
+  try {
+    try {
+      for (let i = chain.length - 1; i >= 0; i--) {
+        const st = {};
+        const ok = swapOrder(chain[i], clickedNode, { quiet: true, stats: st });
+        if (!ok || !st || st.failIn || st.failOut) throw new Error("顺序没换完");
+      }
+      const after = acrossNodesBetween(chain[0], tail, graph, new Set([...chain, clickedNode].map((n) => String(n.id))));
+      for (const m of after) {
+        const st = {};
+        const ok = swapOrder(chain[0], m, { quiet: true, stats: st });
+        if (!ok || !st || st.failIn || st.failOut) throw new Error("顺序没换完");
+      }
+    } catch (err) {
+      restoreIncidentLinks(graph, snap);
+      for (let i = 0; i < inv.all.length; i++) {
+        const n = inv.all[i];
+        n.pos[0] = posBefore[i][0];
+        n.pos[1] = posBefore[i][1];
+        n.setDirtyCanvas?.(true, true);
+      }
+      graph.setDirtyCanvas?.(true, true);
+      app.canvas?.setDirty?.(true, true);
+      console.warn(LOG, "整串调顺序：执行失败，已回滚", err);
+      toast("error", "整串调序失败", "执行中出错，图已还原。", 8000);
+      return false;
+    }
+    let kept = 0;
+    for (const l of snap.links) {
+      const cur = getLink(graph, l.id);
+      if (cur && String(cur.origin_id) === String(l.origin_id) && Number(cur.origin_slot) === Number(l.origin_slot)
+        && String(cur.target_id) === String(l.target_id) && Number(cur.target_slot) === Number(l.target_slot)) kept++;
+    }
+    const moved = snap.links.length - kept;
+    for (const n of inv.all) n.setDirtyCanvas?.(true, true);
+    graph.setDirtyCanvas?.(true, true);
+    app.canvas?.setDirty?.(true, true);
+    try {
+      if (!previewDryRun()) app.canvas?.selectNode?.(clickedNode, false);
+    } catch (err) {
+    }
+    const chainFlow = chain.map((n) => `${displayName(n)}#${n.id}`).join(" → ");
+    const parts = [
+      `${displayName(clickedNode)}#${clickedNode.id} ⇄ ${chainFlow}`,
+      `整串 ${chain.length} 个和所点节点换了顺序`,
+      `改接 ${moved} 条`,
+    ];
+    if (kept) parts.push(`保留 ${kept} 条`);
+    publishReport("整串调序", `${displayName(clickedNode)}#${clickedNode.id} 与整串 ${chainFlow} 换了顺序`, [
+      `结果：改接 ${moved} 条边界线 · 保留 ${kept} 条 · 全部节点仍在线里`,
+      "",
+      "【交换前】",
+      beforeText,
+      "【交换后】",
+      dumpText([...inv.all], graph),
+    ]);
+    toast("success", "顺序已对调", parts.join(" · "), 8000);
+    console.log(LOG, "整串调顺序（跨中间节点）", { chain: chain.map(displayName), clicked: displayName(clickedNode), mids: inv.mids.map(displayName) });
+    return true;
+  } catch (err) {
+    console.error(LOG, "整串调顺序出错", err);
+    toast("error", "整串调序失败", String(err?.message ?? err));
+    return false;
+  } finally {
+    endChange();
+  }
+}
+
+function replaceWithChain(oldNode, chainNodes) {
+  const graph = app.graph;
+  if (!graph || !oldNode || !chainNodes?.length) return false;
+  const chain = [...chainNodes].filter((n) => n && n.id !== oldNode.id);
+  if (!chain.length) return false;
+  if (chain.length === 1) return replaceWithNode(oldNode, chain[0]);
+  if (oldNode === chain[0] || chain.some((n) => n.id === oldNode.id)) return false;
+
+  const inRecs = [];
+  (oldNode.inputs ?? []).forEach((slot, i) => {
+    const l = getLink(graph, slot?.link);
+    if (!l) return;
+    const type = l.type ?? slot?.type ?? "*";
+    inRecs.push({ slot: i, linkId: slot?.link, originId: l.origin_id, originSlot: l.origin_slot, type });
+  });
+  const outRecs = [];
+  (oldNode.outputs ?? []).forEach((slot, i) => {
+    for (const id of Array.isArray(slot?.links) ? slot.links : []) {
+      const l = getLink(graph, id);
+      if (!l) continue;
+      const type = l.type ?? slot?.type ?? "*";
+      outRecs.push({ slot: i, linkId: id, targetId: l.target_id, targetSlot: l.target_slot, type });
+    }
+  });
+
+  if (!inRecs.length && !outRecs.length) {
+    toast("info", "没有线可以接管", `${displayName(oldNode)} 身上没有连线。`, 4500);
+    return false;
+  }
+
+  const head = chain[0];
+  const tail = chain[chain.length - 1];
+  const oldPos = [oldNode.pos[0], oldNode.pos[1]];
+  const headOldPos = [head.pos[0], head.pos[1]];
+  const usedHeadIn = new Set();
+  const usedTailOut = new Set();
+  const inPlan = [];
+  const outPlan = [];
+
+  for (const r of inRecs) {
+    if (!Number.isFinite(r.originSlot)) { inPlan.push({ r, to: -1 }); continue; }
+    const headSlots = head.inputs ?? [];
+    const byName = headSlots.findIndex((s, j) =>
+      !usedHeadIn.has(j) && s?.name === oldNode.inputs?.[r.slot]?.name
+      && compatible(s?.type, r.type));
+    const byType = byName >= 0 ? byName : firstOpenSlot(head, true, r.type, usedHeadIn);
+    let to = byType;
+    if (to < 0) {
+      const fallback = headSlots.findIndex((s, j) =>
+        !usedHeadIn.has(j) && compatible(s?.type, r.type));
+      if (fallback >= 0) to = fallback;
+    }
+    if (to >= 0) usedHeadIn.add(to);
+    inPlan.push({ r, to });
+  }
+  const tailOutByOldSlot = new Map();
+  for (const r of outRecs) {
+    if (!Number.isFinite(r.originSlot) && !Number.isFinite(r.targetSlot)) {
+      outPlan.push({ r, from: -1 }); continue;
+    }
+    if (!tailOutByOldSlot.has(r.slot)) {
+      const tailSlots = tail.outputs ?? [];
+      const byName = tailSlots.findIndex((s, j) =>
+        !usedTailOut.has(j) && s?.name === oldNode.outputs?.[r.slot]?.name
+        && compatible(s?.type, r.type));
+      const byType = byName >= 0 ? byName : firstOpenSlot(tail, false, r.type, usedTailOut);
+      let from = byType;
+      if (from < 0) {
+        const fallback = tailSlots.findIndex((s, j) =>
+          !usedTailOut.has(j) && compatible(s?.type, r.type));
+        if (fallback >= 0) from = fallback;
+      }
+      if (from >= 0) usedTailOut.add(from);
+      tailOutByOldSlot.set(r.slot, from);
+    }
+    outPlan.push({ r, from: tailOutByOldSlot.get(r.slot) });
+  }
+
+  const badIn = inPlan.filter((p) => p.to < 0);
+  const badOut = outPlan.filter((p) => p.from < 0);
+  if (badIn.length || badOut.length) {
+    toast(
+      "warn",
+      "这串节点接不上目标节点的全部连线",
+      `输入接不上 ${badIn.length} 条，输出接不上 ${badOut.length} 条。图没有改动。`,
+      9000,
+    );
+    return false;
+  }
+
+  const beforeText = dumpText([...chain, oldNode], graph);
+  let movedIn = 0;
+  let movedOut = 0;
+  let failIn = 0;
+  let failOut = 0;
+  beginChange();
+  try {
+    let x = oldPos[0];
+    for (let i = chain.length - 1; i >= 0; i--) {
+      chain[i].pos = [x, oldPos[1]];
+      x -= widthOf(chain[i]) + CHAIN_GAP;
+    }
+    oldNode.pos = [headOldPos[0], headOldPos[1]];
+
+    for (const p of inPlan) {
+      p.ok = false;
+      const src = graph.getNodeById(p.r.originId);
+      if (!src) { failIn++; continue; }
+      try {
+        src.connect(p.r.originSlot, head, p.to);
+        p.ok = true;
+        movedIn++;
+      } catch (err) {
+        console.warn(LOG, "串联替换：上游连接失败", p.r.type, err);
+        failIn++;
+      }
+    }
+    for (const p of outPlan) {
+      p.ok = false;
+      const tgt = graph.getNodeById(p.r.targetId);
+      if (!tgt) { failOut++; continue; }
+      try {
+        tail.connect(p.from, tgt, p.r.targetSlot);
+        p.ok = true;
+        movedOut++;
+      } catch (err) {
+        console.warn(LOG, "串联替换：下游连接失败", p.r.type, err);
+        failOut++;
+      }
+    }
+
+    for (const p of [...inPlan, ...outPlan]) {
+      if (!p.ok) continue;
+      const id = p.r.linkId;
+      const l = getLink(graph, id);
+      if (!l) continue;
+      try {
+        if (typeof graph.removeLink === "function") graph.removeLink(id);
+        else if (l.target_id === oldNode.id) oldNode.disconnectInput?.(l.target_slot);
+        else oldNode.disconnectOutput?.(l.origin_slot);
+      } catch (err) {
+      }
+    }
+
+    for (const n of [oldNode, ...chain]) n.setDirtyCanvas?.(true, true);
+    graph.setDirtyCanvas?.(true, true);
+    app.canvas?.setDirty?.(true, true);
+    try {
+      if (!previewDryRun()) app.canvas?.selectNode?.(oldNode, false);
+    } catch (err) {
+      try {
+        if (!previewDryRun() && app.canvas) app.canvas.selected_nodes = { [oldNode.id]: oldNode };
+      } catch (err2) {
+      }
+    }
+
+    const flow = chain.map(displayName).join(" → ");
+    const parts = [
+      `${flow} → ${displayName(oldNode)}`,
+      `接管 ${displayName(oldNode)} 的线：输入 ${movedIn}/${inRecs.length} · 输出 ${movedOut}/${outRecs.length}`,
+    ];
+    const total = movedIn + movedOut;
+    publishReport("串联替换", `链：${flow}　← 顶替 ${displayName(oldNode)}#${oldNode.id}`, [
+      `结果：输入 ${movedIn}/${inRecs.length} · 输出 ${movedOut}/${outRecs.length}`,
+      `失败条数：in ${failIn} · out ${failOut}`,
+      "",
+      "【替换前】",
+      beforeText,
+      "【替换后】",
+      dumpText([...chain, oldNode], graph),
+    ]);
+    if (failIn || failOut) {
+      toast("warn", "串联替换完成，但部分连线没接上", parts.join(" · ") + ` · 失败 ${failIn + failOut} 条`, 9000);
+    } else {
+      toast("success", `已用 ${chain.length} 个节点的链替换`, parts.join(" · "), 7000);
+    }
+    console.log(LOG, "串联替换（已有链）", { chain: chain.map(displayName), old: displayName(oldNode), inPairs: inPlan, outPairs: outPlan });
+    return total > 0;
+  } catch (err) {
+    console.error(LOG, "串联替换出错", err);
+    toast("error", "串联替换失败", String(err?.message ?? err));
+    return false;
+  } finally {
+    endChange();
+  }
+}
+
 function chainReplace(chainNodes, oldNode) {
   const graph = app.graph;
   if (!graph || !oldNode) return false;
@@ -2284,10 +3240,10 @@ function chainReplace(chainNodes, oldNode) {
     app.canvas?.setDirty?.(true, true);
 
     try {
-      app.canvas?.selectNode?.(chain[last], false);
+      if (!previewDryRun()) app.canvas?.selectNode?.(chain[last], false);
     } catch (err) {
       try {
-        if (app.canvas) app.canvas.selected_nodes = { [chain[last].id]: chain[last] };
+        if (!previewDryRun() && app.canvas) app.canvas.selected_nodes = { [chain[last].id]: chain[last] };
       } catch (err2) {
               }
     }
@@ -2423,10 +3379,13 @@ function mergeReplace(nodes, newNode) {
     let fail = 0;
     const usedIn = new Set();
     const seenIn = new Set();
+    const leftIns = [];
+    const leftOuts = [];
 
     for (const r of extIns) {
       if (!r.type) {
         fail++;
+        leftIns.push(r);
         continue;
       }
       const key = `${r.originId}:${r.originSlot}:${typeKeyOf(r.type)}`;
@@ -2436,12 +3395,14 @@ function mergeReplace(nodes, newNode) {
       const src = graph.getNodeById(r.originId);
       if (!src) {
         fail++;
+        leftIns.push(r);
         continue;
       }
 
       const idx = (newNode.inputs ?? []).findIndex((s, i) => !usedIn.has(i) && compatible(s?.type, r.type));
       if (idx < 0) {
         fail++;
+        leftIns.push(r);
         continue;
       }
       usedIn.add(idx);
@@ -2458,6 +3419,7 @@ function mergeReplace(nodes, newNode) {
       } catch (err) {
         console.warn(LOG, "合并：上游连接失败", r, err);
         fail++;
+        leftIns.push(r);
       }
     }
 
@@ -2467,6 +3429,7 @@ function mergeReplace(nodes, newNode) {
     for (const r of extOuts) {
       if (!r.type) {
         fail++;
+        leftOuts.push(r);
         continue;
       }
       const key = typeKeyOf(r.type);
@@ -2477,12 +3440,14 @@ function mergeReplace(nodes, newNode) {
       }
       if (idx < 0) {
         fail++;
+        leftOuts.push(r);
         continue;
       }
 
       const tgt = graph.getNodeById(r.targetId);
       if (!tgt) {
         fail++;
+        leftOuts.push(r);
         continue;
       }
 
@@ -2492,6 +3457,53 @@ function mergeReplace(nodes, newNode) {
       } catch (err) {
         console.warn(LOG, "合并：下游连接失败", r, err);
         fail++;
+        leftOuts.push(r);
+      }
+    }
+
+
+    const spliced = [];
+    if (leftIns.length && leftOuts.length) {
+      const insByKey = new Map();
+      const outsByKey = new Map();
+      for (const r of leftIns) {
+        if (!r.type) continue;
+        const k = typeKeyOf(r.type);
+        if (!insByKey.has(k)) insByKey.set(k, []);
+        insByKey.get(k).push(r);
+      }
+      for (const r of leftOuts) {
+        if (!r.type) continue;
+        const k = typeKeyOf(r.type);
+        if (!outsByKey.has(k)) outsByKey.set(k, []);
+        outsByKey.get(k).push(r);
+      }
+      for (const [k, insRecs] of insByKey) {
+        const outsRecs = outsByKey.get(k);
+        if (!outsRecs || !outsRecs.length) continue;
+        const srcs = new Map();
+        for (const r of insRecs) srcs.set(`${r.originId}:${r.originSlot}`, r);
+        if (srcs.size !== 1) continue;
+        const srcRec = [...srcs.values()][0];
+        const src = graph.getNodeById(srcRec.originId);
+        if (!src) continue;
+        let ok = 0;
+        for (const r of outsRecs) {
+          const tgt = graph.getNodeById(r.targetId);
+          if (!tgt) continue;
+          try {
+            src.connect(srcRec.originSlot, tgt, r.targetSlot);
+            ok++;
+            spliced.push({
+              type: String(r.type),
+              from: `${displayName(src)}#${src.id}.out[${srcRec.originSlot}]`,
+              to: `${displayName(tgt)}#${tgt.id}.${tgt.inputs?.[r.targetSlot]?.name ?? "in"}`,
+            });
+          } catch (err) {
+            console.warn(LOG, "合并：旁路直连失败", r, err);
+          }
+        }
+        if (ok) fail = Math.max(0, fail - insRecs.length - ok);
       }
     }
 
@@ -2503,7 +3515,7 @@ function mergeReplace(nodes, newNode) {
     app.canvas?.setDirty?.(true, true);
 
     try {
-      app.canvas?.selectNode?.(newNode, false);
+      if (!previewDryRun()) app.canvas?.selectNode?.(newNode, false);
     } catch (err) {
           }
 
@@ -2515,6 +3527,10 @@ function mergeReplace(nodes, newNode) {
       `外部连线 输入 ${inDone}/${extIns.length} · 输出 ${outDone}/${extOuts.length}`,
     ];
     if (top.added) parts.push(`补连 ${top.added} 条（${top.pairs.map((p) => p.type).join("、")}）`);
+    if (spliced.length) {
+      const types = [...new Set(spliced.map((p) => p.type))].join("、");
+      parts.push(`${types} 改成了上游直连下游（旧节点不在这条线上了）`);
+    }
 
     const reportCopied = publishReport(
       "合并替换",
@@ -2522,6 +3538,7 @@ function mergeReplace(nodes, newNode) {
       [
         `结果：外部输入 ${inDone}/${extIns.length} · 外部输出 ${outDone}/${extOuts.length}`,
         `没接上的条数：${fail}`,
+        `旁路直连（上游 → 下游）：${spliced.length ? spliced.map((p) => `${p.type} ${p.from} → ${p.to}`).join("、") : "无"}`,
         `补连：${top.added ? top.pairs.map((p) => `${p.from} → ${p.to}`).join("、") : "无"}`,
         "",
         "【替换前】",
@@ -2538,7 +3555,7 @@ function mergeReplace(nodes, newNode) {
       toast("success", `已用 1 个节点合并顶替 ${list.length} 个`, parts.join(" · "), 7000);
     }
 
-    console.log(LOG, "合并替换", { merged: names, into: displayName(newNode), extIns, extOuts, topUp: top });
+    console.log(LOG, "合并替换", { merged: names, into: displayName(newNode), extIns, extOuts, topUp: top, spliced });
     return true;
   } catch (err) {
     console.error(LOG, "合并替换出错", err);
@@ -2785,12 +3802,14 @@ function bridgeSkipped(late, early, skippedKeys, graph, earlyDownIds) {
 }
 
 
-function swapOrder(a, b) {
+function swapOrder(a, b, opts) {
   const graph = app.graph;
   if (!graph || !a || !b) return false;
+  const quiet = !!(opts && opts.quiet);
+  const say = quiet ? () => {} : toast;
 
   if (a === b || a.id === b.id) {
-    toast("warn", "不能自己换自己", "请选两个不同的节点。", 3500);
+    say("warn", "不能自己换自己", "请选两个不同的节点。", 3500);
     return false;
   }
 
@@ -2798,7 +3817,7 @@ function swapOrder(a, b) {
 
   const pair = orderPair(a, b, graph);
   if (!pair) {
-    toast(
+    say(
       "warn",
       "这两个节点不是一前一后",
       `${displayName(a)} 和 ${displayName(b)} 之间没有上下游通路，交换顺序没有意义。图没有改动。`,
@@ -2815,7 +3834,7 @@ function swapOrder(a, b) {
 
   const all = [...eRec.ins, ...eRec.outs, ...lRec.ins, ...lRec.outs, ...inner];
   if (!all.length) {
-    toast(
+    say(
       "info",
       "这两个节点都没有连线",
       "没有上下游可以对调，只换了位置也没什么意义。图没有改动。",
@@ -2898,7 +3917,7 @@ function swapOrder(a, b) {
   }
 
   if (!plan.length) {
-    toast(
+    say(
       "warn",
       "口子对不上，没有可以对调的线",
       `${skipped.map((s) => `${s.type}：${s.reason}`).join("；")}。图没有改动。`,
@@ -2927,7 +3946,7 @@ function swapOrder(a, b) {
     }
   }
 
-  beginChange();
+  if (!quiet) beginChange();
 
   try {
 
@@ -3066,7 +4085,7 @@ function swapOrder(a, b) {
     const cutDead = [...cutDanglingInputs(early, graph, skipKeys), ...cutDanglingInputs(late, graph, skipKeys)];
 
     try {
-      app.canvas?.selectNode?.(early, false);
+      if (!quiet && !previewDryRun()) app.canvas?.selectNode?.(early, false);
     } catch (err) {
           }
 
@@ -3095,7 +4114,7 @@ function swapOrder(a, b) {
     }
     if (cutDead.length) parts.push(`断开了 ${cutDead.length} 条没下游的悬空线（${cutLabel(cutDead)}）`);
 
-    const reportCopied = publishReport(
+    const reportCopied = quiet ? false : publishReport(
       "交换顺序",
       `${displayName(early)}#${early.id} ⇄ ${displayName(late)}#${late.id}　（原来 ${displayName(early)} 在前）`,
       [
@@ -3117,19 +4136,20 @@ function swapOrder(a, b) {
     if (reportCopied) parts.push("连线报告已复制到剪贴板");
 
     if (failIn || failOut) {
-      toast("warn", "顺序换了，但有线没接上", parts.join(" · "), 11000);
+      say("warn", "顺序换了，但有线没接上", parts.join(" · "), 11000);
     } else {
-      toast("success", "顺序已对调", parts.join(" · "), 7000);
+      say("success", "顺序已对调", parts.join(" · "), 7000);
     }
 
-    console.log(LOG, "交换顺序", { early: displayName(early), late: displayName(late), plan, skipped });
+    if (!quiet) console.log(LOG, "交换顺序", { early: displayName(early), late: displayName(late), plan, skipped });
+    if (opts) opts.stats = { failIn, failOut, madeIn, madeOut };
     return true;
   } catch (err) {
     console.error(LOG, "交换顺序出错", err);
-    toast("error", "交换顺序失败", String(err?.message ?? err));
+    say("error", "交换顺序失败", String(err?.message ?? err));
     return false;
   } finally {
-    endChange();
+    if (!quiet) endChange();
   }
 }
 
@@ -3227,6 +4247,7 @@ const EN_TEXT = {
   "右键 / 点空白": "right-click / click empty canvas",
   "　·　兄弟线会整组一起串": "　·　sibling links are chained as a group",
   "　·　多个节点将按从左到右串成一条链": "　·　multiple nodes are chained left to right",
+  "　·　多个节点将作为一整串调换顺序": "　·　multiple nodes swap order as one whole chain",
 
 
   "选中后再右键它。": "Select it, then right-click.",
@@ -3276,6 +4297,14 @@ const EN_TEXT = {
   "替换失败": "Replace failed",
   "串联完成，但部分连线没接上": "Chained, but some links were not connected",
   "串联替换失败": "Chain replace failed",
+  "整串替换失败": "Whole-chain replace failed",
+  "执行中出错，图已还原。": "Something failed — the graph was restored.",
+  "这串节点已经接在主线上了": "This chain is already wired into the main flow",
+  "只能和它紧挨着的前后节点整串调换顺序；这次没动图。": "It can only swap order as a whole with the node right before or after it; nothing was changed this time.",
+  "这串节点换不了顺序": "This chain cannot swap order",
+  "它们和所点的节点端口对不上，或旁边还挂着别的线；图没有改动。": "Their ports do not line up with the clicked node, or other links get in the way; nothing was changed.",
+  "整串调序失败": "Chain reorder failed",
+  "全部节点仍在线里": "all nodes remain wired",
   "这批节点都没连线": "None of these nodes has links",
   "没有线可以接管。要么点一个有连线的节点让它串成链，要么先框选要换掉的那批（它们得是有连线的）。":
     "There are no links to take over. Click a node that has links so the chain forms there, or select the nodes to replace first (they must have links).",
@@ -3320,6 +4349,9 @@ const EN_TEXT = {
   "分离": "Detach",
   "替换": "Replace",
   "合并替换": "Merge replace",
+  "串联替换": "Chain replace",
+  "整串顶替": "Whole-chain replace",
+  "整串调序": "Chain reorder",
   "交换顺序": "Swap order",
   "无": "none",
   "(节点不存在)": "(node not found)",
@@ -3330,6 +4362,9 @@ const EN_TEXT = {
   "第一项": "first option",
   "取消": "cancel",
   "两个节点都有连线，往哪边接？": "Both nodes have links — which way?",
+  "要替换的节点没有连线": "The node to replace has no links",
+  "这串节点没有可接管的对外连线。图没有改动。": "This chain has no external links to take over. Graph unchanged.",
+  "这串节点接不上目标节点的全部连线": "This chain cannot take over all of the target node's links",
   "用「{B}」替换「{A}」": "Replace 「{A}」 with 「{B}」",
   "用「{A}」替换「{B}」": "Replace 「{B}」 with 「{A}」",
   "{A}（{NA} 根线）全交给 {B}（{NB} 根线），{A} 留在画布上":
@@ -3377,6 +4412,17 @@ const EN_RULES = [
 
 
   [/^已用 (.+) 替换$/, "Replaced with $1"],
+  [/^已用 (\d+) 个节点的链替换$/, "Replaced with a chain of $1 nodes"],
+  [/^已用 (\d+) 个节点的整串顶替 (.+)$/, "Replaced $2 with the whole chain of $1 nodes"],
+  [/^整串 (\d+) 个和所点节点换了顺序$/, "The whole chain of $1 nodes swapped order with the clicked node"],
+  [/^改接 (\d+) 条$/, "Rerouted $1 links"],
+  [/^结果：改接 (\d+) 条边界线$/, "Result: rerouted $1 boundary links"],
+  [/^(.+) 与整串 (\d+) 个换了顺序：(.+) ⇒ (.+)$/, "$1 swapped order with the whole chain of $2 nodes: $3 ⇒ $4"],
+  [/^改接 (\d+) \/ (\d+) 条$/, "Reconnected $1 / $2"],
+  [/^链内保留 (\d+) 条$/, "Kept $1 links inside the chain"],
+  [/^断开旧线 (\d+) 条$/, "Removed $1 old links"],
+  [/^结果：改接 (\d+) \/ (\d+) 条边界线$/, "Result: reconnected $1 / $2 boundary links"],
+  [/^串联替换完成，但部分连线没接上$/, "Chain replace finished, but some links were not connected"],
   [/^已替换 (\d+) 个节点$/, "Replaced $1 nodes"],
   [/^已用 1 个节点合并顶替 (\d+) 个$/, "Merged $1 nodes into one"],
   [/^已把 (\d+) 个节点串成一条链，顶替 (.+)$/, "Chained $1 nodes, replacing $2"],
