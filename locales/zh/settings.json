@@ -14,5 +14,9 @@
       "默认位置（插件算）": "默认位置（插件算）",
       "预览图位置（用我拖的）": "预览图位置（用我拖的）"
     }
+  },
+  "NodeTools_ControlNet_EffectMaskWhenEmpty": {
+    "name": "只对 ControlNet 节点的 effect_mask（mask_optional）输入生效",
+    "tooltip": "如果接进来的遮罩全为 0（例如图片没有涂过遮罩），就当作全 1（全涂满）再交给它，等于不接遮罩时的全程生效。其它遮罩节点、以及同一个节点的 inpaint_mask 都不受影响。默认关闭。"
   }
 }

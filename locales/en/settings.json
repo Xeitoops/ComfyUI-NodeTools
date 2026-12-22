@@ -14,5 +14,9 @@
       "默认位置（插件算）": "Default position (plugin-calculated)",
       "预览图位置（用我拖的）": "Preview position (where I dragged it)"
     }
+  },
+  "NodeTools_ControlNet_EffectMaskWhenEmpty": {
+    "name": "Only applies to the effect_mask (mask_optional) input of ControlNet nodes",
+    "tooltip": "If the connected mask is all zeros (for example an image whose mask was never painted), it is treated as all ones (fully painted) before reaching the ControlNet - the same as applying everywhere with no mask connected. Other mask nodes and the same node's inpaint_mask are not affected. Off by default."
   }
 }
