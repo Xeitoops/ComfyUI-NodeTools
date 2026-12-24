@@ -1,6 +1,6 @@
 [project]
 name = "nodetools"
-description = "Right-click menu: insert, detach, replace, or swap nodes; disconnect a link; highlight a link, all links on a port, or all input/output links. Also: nested-group clicks prefer the inner group; copy node width & height (right-click), paste node width & height, copy node width & height (click); controlnet empty mask counts as full (optional, off by default)."
+description = "Right-click menu: insert, detach, replace, or swap nodes; disconnect a link; highlight a link, all links on a port, or all input/output links. Also: nested-group clicks prefer the inner group."
 version = "1.0.10"
 requires-python = ">=3.9"
 dependencies = []
