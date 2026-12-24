@@ -19,6 +19,7 @@
 英文翻译由AI编写。
 我制作这个插件只是因为不想用各种快捷键而已。
 
+- 1.0.11：增加「复制节点宽高（右键） / 粘贴宽高 / 复制节点宽高（点击）」功能（节点右键菜单，支持多选批量粘贴；点击模式不会自动退出，可以连续点多个节点，按 Esc / 右键 / 点空白才取消）。
 - 1.0.10：增加「controlnet空遮罩视为全满」功能（只对 ControlNet 节点的 effect_mask（mask_optional）输入生效），默认关闭。
 - 1.0.9：修复多选/串联部分问题
 - 1.0.8：增加「嵌套分组：优先选中内层分组」功能（入口：ComfyUI → 设置 → 其他 → NodeTools，默认开启）
@@ -53,6 +54,6 @@
 
 ## 环境
 
-开发和测试用的是 ComfyUI 0.49.2 + 前端 1.61.21。未测试其他版本。
+开发和测试用的是 ComfyUI 0.50.0 + 前端 1.62.3。未测试其他版本。
 
 「controlnet空遮罩视为全满」只对 comfyui-advanced-controlnet 的 Advanced ControlNet 应用节点生效（ACN_AdvancedControlNetApply_v2、ACN_AdvancedControlNetApplySingle_v2，以及旧版 ACN_AdvancedControlNetApply、ACN_AdvancedControlNetApplySingle）。

@@ -19,6 +19,7 @@ Written by AI.
 The English translation was written by AI.
 I made this plugin only because I didn't want to use a pile of keyboard shortcuts.
 
+- 1.0.11: Added "Copy node size (right-click)" / "Paste size" / "Copy node size (click)" to the node context menu (multi-select batch supported; the click mode stays active until you cancel, so you can paste to several nodes in a row)
 - 1.0.10: Added the "controlnet empty mask counts as full" option (only applies to the effect_mask (mask_optional) input of ControlNet nodes), off by default
 - 1.0.9: Fixed multi-select / chain issues
 - 1.0.8: Added "Nested groups: prefer inner group" (Settings → Other → NodeTools; enabled by default)
@@ -53,6 +54,6 @@ Then restart ComfyUI and reload the browser tab (Ctrl+F5 for a hard reload).
 
 ## Requirements
 
-Developed and tested on ComfyUI 0.49.2 with frontend 1.61.21. Other versions untested.
+Developed and tested on ComfyUI 0.50.0 with frontend 1.62.3. Other versions untested.
 
 The "controlnet empty mask counts as full" option only works with the Advanced ControlNet apply nodes from comfyui-advanced-controlnet (ACN_AdvancedControlNetApply_v2, ACN_AdvancedControlNetApplySingle_v2, and the older ACN_AdvancedControlNetApply / ACN_AdvancedControlNetApplySingle).
