@@ -12,7 +12,7 @@ let newMenuApiUsed = false;
 const TEXT = {
   zh: {
     copy: "复制节点宽高（右键）",
-    paste: "粘贴宽高",
+    paste: "粘贴节点宽高",
     pastePick: "复制节点宽高（点击）",
     noneCopied: "还没有复制过宽高",
     noSelection: "没有选中节点",
@@ -20,7 +20,7 @@ const TEXT = {
     pasted: "已粘贴宽高",
     copiedDetail: (w, h, n) => (n > 1 ? `${w} × ${h}（${n} 个节点）` : `${w} × ${h}`),
     pastedDetail: (w, h, ok, all) => (all ? `${ok} 个节点 → ${w} × ${h}` : `${ok}/${all} 个节点 → ${w} × ${h}`),
-    pickTitle: "左键点一个节点，立即粘贴宽高",
+    pickTitle: "左键点一个节点，立即粘贴节点宽高",
     pickSub: (w, h) => `宽高 ${w} × ${h} · 取消：Esc / 右键 / 点空白`,
     pickTargets: (n) => `（已选 ${n} 个，一起粘贴）`,
     doneCount: (n) => `已粘贴 ${n} 个`,
@@ -28,7 +28,7 @@ const TEXT = {
   },
   en: {
     copy: "Copy node size (right-click)",
-    paste: "Paste size",
+    paste: "Paste node size",
     pastePick: "Copy node size (click)",
     noneCopied: "No size copied yet",
     noSelection: "No node selected",
@@ -499,14 +499,14 @@ function isNodeToolsMenuItem(item) {
   if (!item || typeof item !== "object") return false;
   const text = String(item.content ?? item.title ?? item.label ?? "");
   if (!text) return false;
-  if (/复制节点宽高|粘贴宽高/.test(text)) return true;
+  if (/复制节点宽高|粘贴节点宽高|粘贴宽高/.test(text)) return true;
   return NODE_TOOLS_MENU_TEXT.some((s) => text.includes(s));
 }
 
 function isOurSizeItem(item) {
   if (!item || typeof item !== "object") return false;
   const text = String(item.content ?? item.title ?? item.label ?? "");
-  return /复制节点宽高|粘贴宽高/.test(text);
+  return /复制节点宽高|粘贴节点宽高|粘贴宽高/.test(text);
 }
 
 function reorderSizeMenuItems(items) {

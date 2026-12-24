@@ -19,7 +19,7 @@ Written by AI.
 The English translation was written by AI.
 I made this plugin only because I didn't want to use a pile of keyboard shortcuts.
 
-- 1.0.11: Added "Copy node size (right-click)" / "Paste size" / "Copy node size (click)" to the node context menu (multi-select batch supported; the click mode stays active until you cancel, so you can paste to several nodes in a row)
+- 1.0.11: Added "Copy node size (right-click)" / "Paste node size" / "Copy node size (click)" to the node context menu (multi-select batch supported; the click mode stays active until you cancel, so you can paste to several nodes in a row)
 - 1.0.10: Added the "controlnet empty mask counts as full" option (only applies to the effect_mask (mask_optional) input of ControlNet nodes), off by default
 - 1.0.9: Fixed multi-select / chain issues
 - 1.0.8: Added "Nested groups: prefer inner group" (Settings → Other → NodeTools; enabled by default)
