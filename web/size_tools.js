@@ -414,8 +414,18 @@ function armPick(size, oldNodes) {
   showBar(size, oldNodes);
 }
 
+function contextSizeOf(contextNode) {
+  try {
+    if (contextNode) return readSize(contextNode);
+  } catch (err) {
+  }
+  return null;
+}
+
 function buildItems(contextNode) {
-  const size = loadClipboard();
+  const clipSize = loadClipboard();
+  const ctxSize = contextNode ? contextSizeOf(contextNode) : null;
+  const size = clipSize;
   const sel = selectedNodes();
   const selIds = new Set(sel.map((n) => n.id));
   const count = contextNode && !selIds.has(contextNode.id) ? 1 : sel.length;
@@ -431,9 +441,14 @@ function buildItems(contextNode) {
   };
   const pickItem = {
     content: `📏 ${L("pastePick")}`,
-    disabled: !size,
+    disabled: !(ctxSize || clipSize),
     callback: () => {
-      const s = loadClipboard();
+      let s = contextSizeOf(contextNode);
+      if (s) {
+        saveClipboard(s);
+      } else {
+        s = loadClipboard();
+      }
       if (!s) {
         toast("info", L("noneCopied"));
         return;
