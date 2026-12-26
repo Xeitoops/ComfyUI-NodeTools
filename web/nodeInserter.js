@@ -5712,6 +5712,55 @@ function buildMarkItem(graph, link) {
 }
 
 let warnedLinkMenu = false;
+let linkMenuHookInstalled = false;
+let linkMenuCtx = null;
+
+async function installLinkMenuHook() {
+  if (linkMenuHookInstalled) return;
+  let ns = null;
+  try {
+    const urls = performance.getEntriesByType("resource").map((x) => x.name).filter((n) => /litegraph-.*\.js($|\?)/.test(n));
+    if (!urls.length) return;
+    ns = await import(urls[0]);
+  } catch (err) {
+    return;
+  }
+  let hook = null;
+  if (ns && typeof ns === "object") {
+    for (const k of Object.keys(ns)) {
+      const v = ns[k];
+      if (v && typeof v === "object" && typeof v.showMenu === "function" && ("nodeMenuItems" in v || "prepareMenu" in v || "canvasMenuItems" in v)) {
+        hook = v;
+        break;
+      }
+    }
+  }
+  if (!hook) return;
+  const origShowMenu = hook.showMenu;
+  hook.showMenu = function (values, options) {
+    try {
+      if (Array.isArray(values) && linkMenuCtx && Date.now() - linkMenuCtx.at < 1500) {
+        let ctx = linkMenuCtx;
+        linkMenuCtx = null;
+        const graph = ctx.graph;
+        const link = ctx.link;
+        if (graph && link && getLink(graph, link.id) === link) {
+          const seen = new Set();
+          const extra = [buildCutItem(graph, link), buildMarkItem(graph, link)];
+          for (const v of values) {
+            if (v && typeof v === "object" && typeof v.content === "string") seen.add(v.content);
+            if (typeof v === "string") seen.add(v);
+          }
+          const fresh = extra.filter((it) => !seen.has(it.content));
+          if (fresh.length) values = [...fresh, null, ...values];
+        }
+      }
+    } catch (err) {
+    }
+    return origShowMenu.apply(this, arguments.length >= 2 ? [values, options] : [values]);
+  };
+  linkMenuHookInstalled = true;
+}
 
 function patchLinkMenu() {
   let proto = null;
@@ -5736,11 +5785,20 @@ function patchLinkMenu() {
     } catch (err) {
       link = null;
     }
+    let prevCtx = null;
+    if (link && graph) {
+      prevCtx = linkMenuCtx;
+      linkMenuCtx = { graph, link, at: Date.now() };
+    }
 
     const L = liveLG();
     const Base = L?.ContextMenu;
     if (!link || this.read_only || typeof Base !== "function") {
-      return origShow.apply(this, arguments);
+      try {
+        return origShow.apply(this, arguments);
+      } finally {
+        linkMenuCtx = prevCtx;
+      }
     }
 
     const cutItem = buildCutItem(graph, link);
@@ -5761,7 +5819,8 @@ function patchLinkMenu() {
       return origShow.apply(this, arguments);
     } finally {
       L.ContextMenu = Base;
-      if (!injected && !warnedLinkMenu) {
+      linkMenuCtx = prevCtx;
+      if (!injected && !warnedLinkMenu && !linkMenuHookInstalled) {
         warnedLinkMenu = true;
         console.warn(LOG, "连线菜单没走 LiteGraph.ContextMenu，「断开连线」没加上（前端可能改了实现）");
       }
@@ -5832,6 +5891,7 @@ app.registerExtension({
   async setup() {
     patchLegacyMenu();
     patchLinkMenu();
+    installLinkMenuHook();
     patchMarkRender();
     addPreviewSetting();
     addPlacementSetting();

@@ -19,6 +19,7 @@ Written by AI.
 The English translation was written by AI.
 I made this plugin only because I didn't want to use a pile of keyboard shortcuts.
 
+- 1.0.12: Fixed the missing "Disconnect link" / "Highlight this link" items in the link right-click menu on newer ComfyUI frontends
 - 1.0.11: Added "Copy node width & height (right-click)" / "Paste node width & height" / "Copy node width & height (click)" features
 - 1.0.10: Added the "controlnet empty mask counts as full" option (only applies to the effect_mask (mask_optional) input of ControlNet nodes), off by default
 - 1.0.9: Fixed multi-select / chain issues
