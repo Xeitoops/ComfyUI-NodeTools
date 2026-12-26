@@ -19,6 +19,7 @@ Written by AI.
 The English translation was written by AI.
 I made this plugin only because I didn't want to use a pile of keyboard shortcuts.
 
+- 1.0.14: Fixed not being able to select the inner group when groups partially overlap
 - 1.0.13: Bug fixes
 - 1.0.12: Fixed the missing "Disconnect link" / "Highlight this link" items in the link right-click menu on newer ComfyUI frontends
 - 1.0.11: Added "Copy node width & height (right-click)" / "Paste node width & height" / "Copy node width & height (click)" features
