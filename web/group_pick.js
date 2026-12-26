@@ -25,17 +25,6 @@ function areaOf(g) {
   return Math.abs(Number(b[2] || 0) * Number(b[3] || 0));
 }
 
-function containsRect(outer, inner) {
-  if (!outer || !inner || outer.length < 4 || inner.length < 4) return false;
-  const tol = 1;
-  return (
-    inner[0] >= outer[0] - tol &&
-    inner[1] >= outer[1] - tol &&
-    inner[0] + inner[2] <= outer[0] + outer[2] + tol &&
-    inner[1] + inner[3] <= outer[1] + outer[3] + tol
-  );
-}
-
 function pickInnermost(groups, x, y, test) {
   const hits = [];
   for (let i = 0; i < groups.length; i++) {
@@ -50,12 +39,8 @@ function pickInnermost(groups, x, y, test) {
     if (hit) hits.push({ g, i, b: groupBounds(g), area: areaOf(g) });
   }
   if (hits.length < 2) return hits[0]?.g || null;
-  const nested = hits.filter((a) =>
-    hits.some((b) => b !== a && containsRect(b.b, a.b))
-  );
-  if (!nested.length) return null;
-  let best = nested[0];
-  for (const cur of nested) {
+  let best = hits[0];
+  for (const cur of hits) {
     if (cur.area < best.area || (cur.area === best.area && cur.i > best.i)) best = cur;
   }
   return best.g;
