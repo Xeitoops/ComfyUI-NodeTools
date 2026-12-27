@@ -11,6 +11,7 @@ as a web extension.
     web/group_pick.js     prefer the inner group when groups are nested
     web/effect_mask_fix.js  optional all-zero effect_mask helper for ControlNet
     web/size_tools.js      copy / paste node width & height (right-click menu)
+    web/node_menu_position.js  where the NodeTools group sits in the node right-click menu
 
 The only backend node is the helper NodeToolsEffectMaskEmptyAsFull.
 """
@@ -30,5 +31,5 @@ NODE_DISPLAY_NAME_MAPPINGS = dict(_EFFECT_MASK_NAMES)
 __all__ = ["WEB_DIRECTORY", "NODE_CLASS_MAPPINGS", "NODE_DISPLAY_NAME_MAPPINGS"]
 
 LOGGER.info(
-    "[NodeTools] loaded: nodeInserter.js, nodeReplacer.js, flow_viz.js, group_pick.js, effect_mask_fix.js, size_tools.js"
+    "[NodeTools] loaded: nodeInserter.js, nodeReplacer.js, flow_viz.js, group_pick.js, effect_mask_fix.js, size_tools.js, node_menu_position.js"
 )

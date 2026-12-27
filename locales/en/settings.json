@@ -18,5 +18,19 @@
   "NodeTools_ControlNet_EffectMaskWhenEmpty": {
     "name": "Only applies to the effect_mask (mask_optional) input of ControlNet nodes",
     "tooltip": "If the connected mask is all zeros (for example an image whose mask was never painted), it is treated as all ones (fully painted) before reaching the ControlNet - the same as applying everywhere with no mask connected. Other mask nodes and the same node's inpaint_mask are not affected. Off by default."
+  },
+  "NodeTools_NodeMenuPosition": {
+    "name": "Node right-click menu position",
+    "tooltip": "Sets where the NodeTools group appears in the node right-click menu (Below Node Info is the default). With Custom, the preview below shows the whole menu: every item can be dragged, and you can multi-select items, move them to the top or bottom, up/down by a step, restore default or reset all. Changes stay in a draft until you click Save; presets can also be saved and loaded.",
+    "options": {
+      "置顶": "Top",
+      "节点信息下方": "Below Node Info",
+      "置底": "Bottom",
+      "自定义": "Custom"
+    }
+  },
+  "NodeTools_NodeMenuPosition_Preview": {
+    "name": "Right-click menu preview",
+    "tooltip": "The most recent node right-click menu. Any item can be dragged; tick several items to move the group, use Top/Bottom or move up/down by a step; changes are saved only after clicking Save. Also supports saving/loading presets, restoring defaults and resetting all."
   }
 }
