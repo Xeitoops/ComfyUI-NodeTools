@@ -20,7 +20,7 @@
     "tooltip": "If the connected mask is all zeros (for example an image whose mask was never painted), it is treated as all ones (fully painted) before reaching the ControlNet - the same as applying everywhere with no mask connected. Other mask nodes and the same node's inpaint_mask are not affected. Off by default."
   },
   "NodeTools_NodeMenuPosition": {
-    "name": "Node right-click menu position",
+    "name": "Node right-click menu order",
     "tooltip": "Sets where the NodeTools group appears in the node right-click menu (Below Node Info is the default). With Custom, the preview below shows the whole menu: every item can be dragged, and you can multi-select items, move them to the top or bottom, up/down by a step, restore default or reset all. Changes stay in a draft until you click Save; presets can also be saved and loaded.",
     "options": {
       "置顶": "Top",
