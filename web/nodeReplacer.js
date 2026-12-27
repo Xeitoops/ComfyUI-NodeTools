@@ -98,8 +98,7 @@ function toast(severity, summary, detail, life = 6000) {
     }
   } catch (err) {
       }
-  const fn = severity === "error" ? console.error : console.log;
-  fn(LOG, summary, detail ?? "");
+  if (severity === "error") console.error(LOG, summary, detail ?? "");
 }
 
 function beginChange() {
@@ -231,7 +230,6 @@ function publishReport(kind, headline, sections) {
 
   }
 
-  console.log(`${LOG} ${kind}报告\n${text}`);
   return copied;
 }
 
@@ -1250,14 +1248,6 @@ function executeReplace(oldNode, newNode, snap, plan, note) {
       toast("warn", "替换完成，但部分连线没接上", summary, 9000);
     }
 
-    console.log(LOG, `替换 ${oldNode.type} → ${newNode.type}`, {
-      input: plan.inMatch,
-      output: plan.outMatch,
-      moved: { in: plan.inPairs, out: plan.outPairs },
-      spliced: splice.pairs,
-      leftOnOld: splice.left,
-      overwritten,
-    });
 
     return true;
   } catch (err) {
@@ -2672,7 +2662,6 @@ function rotateAttachedChain(chainNodes, clickedNode) {
       dumpText([...group], graph),
     ]);
     toast("success", "顺序已对调", parts.join(" · "), 8000);
-    console.log(LOG, "整串调顺序", { chain: chain.map(displayName), clicked: displayName(clickedNode), at: plan.at });
     return true;
   } catch (err) {
     console.error(LOG, "整串调顺序出错", err);
@@ -2836,7 +2825,6 @@ function swapAttachedAcross(chainNodes, clickedNode) {
       dumpText([...inv.all], graph),
     ]);
     toast("success", "顺序已对调", parts.join(" · "), 8000);
-    console.log(LOG, "整串调顺序（跨中间节点）", { chain: chain.map(displayName), clicked: displayName(clickedNode), mids: inv.mids.map(displayName) });
     return true;
   } catch (err) {
     console.error(LOG, "整串调顺序出错", err);
@@ -3023,7 +3011,6 @@ function replaceWithChain(oldNode, chainNodes) {
     } else {
       toast("success", `已用 ${chain.length} 个节点的链替换`, parts.join(" · "), 7000);
     }
-    console.log(LOG, "串联替换（已有链）", { chain: chain.map(displayName), old: displayName(oldNode), inPairs: inPlan, outPairs: outPlan });
     return total > 0;
   } catch (err) {
     console.error(LOG, "串联替换出错", err);
@@ -3295,7 +3282,6 @@ function chainReplace(chainNodes, oldNode) {
       );
     }
 
-    console.log(LOG, "串联替换", { chain: names, old: displayName(oldNode), inRecs, outRecs, skipped });
 
     return true;
   } catch (err) {
@@ -3555,7 +3541,6 @@ function mergeReplace(nodes, newNode) {
       toast("success", `已用 1 个节点合并顶替 ${list.length} 个`, parts.join(" · "), 7000);
     }
 
-    console.log(LOG, "合并替换", { merged: names, into: displayName(newNode), extIns, extOuts, topUp: top, spliced });
     return true;
   } catch (err) {
     console.error(LOG, "合并替换出错", err);
@@ -4141,7 +4126,6 @@ function swapOrder(a, b, opts) {
       say("success", "顺序已对调", parts.join(" · "), 7000);
     }
 
-    if (!quiet) console.log(LOG, "交换顺序", { early: displayName(early), late: displayName(late), plan, skipped });
     if (opts) opts.stats = { failIn, failOut, madeIn, madeOut };
     return true;
   } catch (err) {
@@ -4252,7 +4236,7 @@ const EN_TEXT = {
 
   "选中后再右键它。": "Select it, then right-click.",
   "连线报告已复制到剪贴板": "Wiring report copied to clipboard",
-  "连线报告已写入控制台（F12）": "Wiring report printed to the console (F12)",
+  "连线报告未能复制到剪贴板": "Wiring report could not be copied to clipboard",
   "找不到画布": "Canvas not found",
   "图没有改动。": "Graph unchanged.",
 
@@ -4593,9 +4577,8 @@ function scheduleMenuReposition() {
 
 function dumpMenu() {
   const root = currentMenuRoot() || document.querySelector(".litecontextmenu");
-  if (!root) return console.log(LOG, "当前没有打开的右键菜单");
+  if (!root) return;
   const list = [...root.querySelectorAll(".litemenu-entry")].map((el, i) => `${i}. ${entryText(el)}`);
-  console.log(`${LOG} 菜单条目：\n` + list.join("\n"));
   return list;
 }
 
@@ -4646,73 +4629,10 @@ app.registerExtension({
   async setup() {
     patchLegacyMenu();
 
-    window.cnr = {
-      dumpMenu,
-      moveNearAnchor,
-      linkCountOf,
-
-      previewReplace: (oldId, newId, note) => {
-        const g = app.graph;
-        const a = g?.getNodeById?.(oldId);
-        const b = g?.getNodeById?.(newId);
-        if (!a || !b) return false;
-        return previewReplace(a, b, note ?? "");
-      },
-
-      links() {
-        return selectedNodes().map((n) => ({ id: n.id, name: displayName(n), links: linkCountOf(n) }));
-      },
-
-
-      dump() {
-        const g = app.graph;
-        const nodes = selectedNodes();
-        const list = nodes.length ? nodes : (g?._nodes ?? []);
-        const text = dumpText(list, g);
-        lastReport = text;
-        console.log(`${LOG} 连线报告\n${text}`);
-        try {
-          globalThis.navigator?.clipboard?.writeText(text);
-        } catch (err) {
-                  }
-        return `已导出 ${list.length} 个节点，并复制到剪贴板`;
-      },
-
-      last() {
-        return lastReport ?? "还没有执行过替换。";
-      },
-
-      copy() {
-        if (!lastReport) return "还没有执行过替换。";
-        try {
-          globalThis.navigator?.clipboard?.writeText(lastReport);
-          return "已复制";
-        } catch (err) {
-          return String(err);
-        }
-      },
-
-      swap(a, b) {
-        return swapOrder(a, b);
-      },
-      pair(a, b) {
-        const p = orderPair(a, b, app.graph);
-        return p ? `一前一后：${displayName(p[0])} → ${displayName(p[1])}` : "没有上下游通路";
-      },
-      get version() {
-        return VERSION;
-      },
-    };
-
     const cleanedMarks = cleanBakedMarks(app.graph);
     if (cleanedMarks) {
-      console.log(`${LOG} 清掉 ${cleanedMarks} 个残留的橙色标记（v3.13.0 及更早写进工作流的）`);
     }
 
-    console.log(
-      `${LOG} v${VERSION} 已加载 — 右键节点 → 替换节点…，然后左键点另一个节点`
-        + `（多选后再点：弹面板选「合并成一个」或「分别替换」；两个一前一后：可「交换顺序」）`,
-    );
   },
 
 

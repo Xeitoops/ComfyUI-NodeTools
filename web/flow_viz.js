@@ -342,9 +342,11 @@ function isOutputNodeType(classType) {
     return false;
 }
 
+let objInfoCache = null;
+
 function getObjectInfoCache() {
-    if (!window.__ntFlowObjInfo) {
-        window.__ntFlowObjInfo = {
+    if (!objInfoCache) {
+        objInfoCache = {
             ready: false,
             outputNodes: new Set(),   
             lazyInputs: new Map(),    
@@ -371,17 +373,17 @@ function getObjectInfoCache() {
                     if (set.size) lazy.set(name, set);
                 }
 
-                window.__ntFlowObjInfo.outputNodes = outs;
-                window.__ntFlowObjInfo.lazyInputs = lazy;
-                window.__ntFlowObjInfo.ready = true;
-                window.__ntFlowObjInfo.count = outs.size;
-                window.__ntFlowObjInfo.lazyCount = lazy.size;
+                objInfoCache.outputNodes = outs;
+                objInfoCache.lazyInputs = lazy;
+                objInfoCache.ready = true;
+                objInfoCache.count = outs.size;
+                objInfoCache.lazyCount = lazy.size;
             } catch (e) {
                 console.warn(TAG, "拉 object_info 失败，退回类型名判断", e);
             }
         })();
     }
-    return window.__ntFlowObjInfo;
+    return objInfoCache;
 }
 
 function lazyInputsOf(classType) {
@@ -1047,14 +1049,6 @@ function installLinkHook() {
             const before = Number(ctx.globalAlpha) || 1;
             const next = before * IDLE_LINK_DIM;
             ctx.globalAlpha = next;
-                        if (window.__ntFlowTraceLinks) {
-                (window.__ntFlowTraceLinks.log ||= []).push({
-                    linkId: String(link?.id),
-                    originId: String(link?.origin_id),
-                    before,
-                    after: next,
-                });
-            }
             return prev.apply(this, arguments);
         } finally {
             try { ctx.restore(); } catch (e) {}
@@ -1452,25 +1446,6 @@ function ensurePanel() {
     };
     drop.onclick = () => fileInput.click();
     box.append(drop, fileInput);
-
-        window.__ntFlowApi = {
-        analyzeImage,
-        analyzePreview,
-        readPngMeta,
-        computeActiveSet,
-        applyResult,
-        state: st,
-        version: NTFLOW_VERSION,
-    };
-
-        try {
-        window.__ntFlowVersion = NTFLOW_VERSION;
-        const n = (app?.graph?._nodes || []).length;
-        console.log(
-            `%c[出图链路] 已加载 ${NTFLOW_VERSION}  画布节点=${n}`,
-            "background:#1f6f43;color:#fff;padding:2px 6px;border-radius:3px;font-weight:700"
-        );
-    } catch (e) {  }
 
             const stats = el("div", "display:none;");
     stats.className = "nt-flow-stats";

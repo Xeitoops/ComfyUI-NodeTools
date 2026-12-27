@@ -131,11 +131,5 @@ app.registerExtension({
       }, 500);
     }
 
-    globalThis.ntGroupPick = {
-      version: VERSION,
-      enabled: settingEnabled,
-      setEnabled,
-      install,
-    };
   },
 });

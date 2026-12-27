@@ -83,8 +83,7 @@ function toast(severity, summary, detail, life = 4500) {
     }
   } catch (err) {
   }
-  const fn = severity === "error" ? console.error : console.log;
-  fn(`[${LOG}]`, summary, detail ?? "");
+  if (severity === "error") console.error(`[${LOG}]`, summary, detail ?? "");
 }
 
 function selectedNodes() {
@@ -565,17 +564,6 @@ app.registerExtension({
     patchLegacyMenu();
     guardLegacyMenu();
     patchCollectMenu();
-    globalThis.ntSizeTools = {
-      loadClipboard,
-      saveClipboard,
-      copySize,
-      pasteToNodes,
-      pasteSize,
-      armPick,
-      buildItems,
-      __resetMemory: () => { memoryClipboard = null; },
-      __reorder: reorderSizeMenuItems,
-    };
   },
 
   getNodeMenuItems(node) {

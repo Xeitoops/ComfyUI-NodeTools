@@ -70,8 +70,7 @@ function toast(severity, summary, detail, life = 6000) {
     }
   } catch (err) {
       }
-  const fn = severity === "error" ? console.error : console.log;
-  fn(LOG, summary, detail ?? "");
+  if (severity === "error") console.error(LOG, summary, detail ?? "");
 }
 
 
@@ -839,7 +838,6 @@ function publishReport(kind, headline, sections) {
 
   }
 
-  console.log(`${LOG} ${kind}报告\n${text}`);
   return copied;
 }
 
@@ -1168,21 +1166,12 @@ function insertNodeIntoLink(node, link, opts = {}) {
         [
           `${nodeName(origin)} → ${nodeName(node)} → ${nodeName(target)}`,
           ...bits,
-          copied ? "连线报告已复制到剪贴板" : "连线报告已写入控制台（F12）",
+          copied ? "连线报告已复制到剪贴板" : "连线报告未能复制到剪贴板",
         ].join("　·　"),
         5200
       );
     }
 
-    console.log(LOG, "插入完成", {
-      node: nodeName(node),
-      from: nodeName(origin),
-      to: nodeName(target),
-      inIdx,
-      outIdx,
-      extras: extraInfo,
-      补空口: feedInfo,
-    });
 
 
     if (extraInfo?.ask?.length && !opts.silent && dryRunDepth === 0) {
@@ -2388,7 +2377,6 @@ function separateNode(node) {
     toast("success", `已把 ${nodeName(node)} 摘下来`, `${res.total} 条线已断开，节点还在画布上。`, 4500);
   }
 
-  console.log(LOG, "分离完成", { node: nodeName(node), bridged: res.made, failed: res.failed });
 
   const sec = [
     `分离：${nodeTag(node)}　断开 ${res.total} 条 · 直连回去 ${res.made} 条 · 失败 ${res.failed} 条`,
@@ -2446,12 +2434,6 @@ function separateNodes(nodes) {
 
   toast(bad || skipped.length ? "warn" : "success", `已分离 ${doneList.length} 个节点`, bits.join("　·　"), 6000);
 
-  console.log(LOG, "批量分离完成", {
-    done: doneList.map((x) => nodeName(x.node)),
-    skipped: skipped.map((x) => nodeName(x.node)),
-    bridged,
-    bad,
-  });
   return true;
 }
 
@@ -3326,16 +3308,10 @@ function insertLinkedChain(order, link, g) {
     `已串联插入 ${order.length} 个节点`,
     [
       bits.join("　·　"),
-      copied ? "连线报告已复制到剪贴板" : "连线报告已写入控制台（F12）",
+      copied ? "连线报告已复制到剪贴板" : "连线报告未能复制到剪贴板",
     ].join("　·　"),
     6000
   );
-  console.log(LOG, "已连链整串插入完成", {
-    nodes: order.map((n) => nodeName(n)),
-    internalKept: originalInternal,
-    extras: extras.map((x) => `${x.type} ${x.from} → ${x.to}`),
-    skipped: skipped.length,
-  });
   return true;
 }
 
@@ -3439,7 +3415,7 @@ function applyInsert(targets, link, g) {
       failedAt ? `串联插入到 ${done} / ${targets.length} 个` : `已串联插入 ${done} 个节点`,
       [
         bits.join("　·　") || "已经串进这条线。",
-        copied ? "连线报告已复制到剪贴板" : "连线报告已写入控制台（F12）",
+        copied ? "连线报告已复制到剪贴板" : "连线报告未能复制到剪贴板",
       ].join("　·　"),
       failedAt ? 9000 : 6000
     );
@@ -3456,13 +3432,7 @@ function applyInsert(targets, link, g) {
       );
     }
 
-    console.log(LOG, "串联插入完成", {
-      nodes: placed.map((n) => nodeName(n)),
-      autoSiblings,
-      pending: plan.items.length,
-      skipped: plan.skipped.length,
-      failedAt: failedAt ? nodeName(failedAt) : null,
-    });}
+}
 
 const PREVIEW_SETTING = "NodeTools.PreviewBeforeApply";
 const PLACEMENT_SETTING = "NodeTools.PreviewPlacement";
@@ -4301,7 +4271,8 @@ const EN_TEXT = {
 
   "选中后再右键它。": "Select it, then right-click.",
   "连线报告已复制到剪贴板": "Wiring report copied to clipboard",
-  "连线报告已写入控制台（F12）": "Wiring report printed to the console (F12)",
+  "连线报告未能复制到剪贴板": "Wiring report could not be copied to clipboard",
+  "连线情况未能复制到剪贴板": "Wiring status could not be copied to clipboard",
   "找不到画布": "Canvas not found",
   "图没有改动。": "Graph unchanged.",
 
@@ -4783,7 +4754,6 @@ function copyWiringDump() {
   const text = [...header, dumpText(nodes, g)].join("\n");
   lastReport = text;
 
-  console.log(`${LOG} 连线情况\n${text}`);
   let copied = false;
   try {
     const nav = globalThis.navigator;
@@ -4797,7 +4767,7 @@ function copyWiringDump() {
 
   toast(
     "success",
-    copied ? "连线情况已复制到剪贴板" : "连线情况已写入控制台（F12）",
+    copied ? "连线情况已复制到剪贴板" : "连线情况未能复制到剪贴板",
     `${nodes.length} 个节点`,
     3600,
   );
@@ -4935,7 +4905,6 @@ function disconnectLink(graph, linkId) {
   dropMarksForLink(g, link.id);
 
   lastReport = `ComfyUI-NodeInserter v${VERSION} — ${tr("断开连线")}\n${from} → ${to}  (${type})`;
-  console.log(LOG, "断开连线", { link: link.id, from, to, type });
   toast("success", `已断开 ${nodeName(a)} → ${nodeName(b)}`, null, 2600);
   return true;
 }
@@ -5907,84 +5876,7 @@ app.registerExtension({
     };
 
 
-    window.nri = {
-      version: VERSION,
-      findLinkAt: (x, y) => findLinkAt(x, y, 13 / (app.canvas?.ds?.scale || 1)),
-      disconnectLink: (id) => disconnectLink(app.canvas?.graph ?? app.graph, id),
-      preview: () => previewSettingOn(),
-      setPreview: (on) => {
-        setPreviewSetting(on);
-        return previewSettingOn();
-      },
-      dryRunInsert: (nodeIds, linkId) => {
-        const g = app.graph;
-        const nodes = (nodeIds ?? []).map((id) => g?.getNodeById?.(id)).filter(Boolean);
-        const link = getLink(g, linkId);
-        if (!nodes.length || !link) return null;
-        return dryRunInsert(nodes, link, { x: 0, y: 0 });
-      },
-      highlight: (id) => {
-        const g = app.canvas?.graph ?? app.graph;
-        return toggleLinkMark(g, getLink(g, id));
-      },
-      clearHighlights: () => clearMarks(),
-      highlights: () =>
-        markEntriesFor(app.canvas?.graph ?? app.graph).map((x, i) => ({
-          n: i + 1,
-          id: x.link.id,
-          from: x.link.origin_id,
-          to: x.link.target_id,
-        })),
-      arm: (node) => arm(node ? [node] : selectedNodes()),
-      disarm,
-      separate: (node) => separateNodes(node ? [node] : selectedNodes()),
-      undoProbe: () => {
-        const t = changeTracker();
-        return {
-          trackerFound: !!t,
-          via: t ? (piniaOf() ? "pinia" : "app") : "none",
-          changeCount: t?.changeCount ?? null,
-          undoQueue: t?.undoQueue?.length ?? null,
-          redoQueue: t?.redoQueue?.length ?? null,
-        };
-      },
 
-      dump() {
-        const g = app.graph;
-        const picked = selectedNodes();
-        const list = picked.length ? picked : (g?._nodes ?? []);
-        const text = dumpText(list, g);
-        lastReport = text;
-        console.log(`${LOG} 连线报告\n${text}`);
-        try {
-          globalThis.navigator?.clipboard?.writeText(text);
-        } catch (err) {
-                  }
-        return `已导出 ${list.length} 个节点，并复制到剪贴板`;
-      },
-
-      wiring() {
-        return copyWiringDump();
-      },
-
-      last() {
-        return lastReport ?? "还没有执行过插入或分离。";
-      },
-
-      copy() {
-        if (!lastReport) return "还没有执行过插入或分离。";
-        try {
-          globalThis.navigator?.clipboard?.writeText(lastReport);
-          return "已复制";
-        } catch (err) {
-          return String(err);
-        }
-      },
-    };
-
-    console.log(
-      `${LOG} v${VERSION} 已加载 — 右键节点 → 插入到连线… / 从连线中分离；右键连线 → 断开连线 / 高亮标注`
-    );
   },
 
 

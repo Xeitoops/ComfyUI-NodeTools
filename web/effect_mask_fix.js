@@ -80,13 +80,6 @@ app.registerExtension({
   name: EXT_NAME,
 
   async setup() {
-    globalThis.ntEffectMaskFix = {
-      settingOn,
-      patchOutput,
-      installHook,
-      SETTING_ID,
-      HELPER_CLASS,
-    };
     if (!installHook()) {
       let tries = 0;
       const hookTimer = setInterval(() => {
