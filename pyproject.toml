@@ -1,7 +1,7 @@
 [project]
 name = "nodetools"
-description = "Right-click menu: insert, detach, replace, or swap nodes; disconnect a link; highlight a link, all links on a port, or all input/output links; copy node size. Also: nested-group clicks prefer the inner group; controlnet empty mask counts as full; reorder the node right-click menu."
-version = "1.0.15"
+description = "Right-click menu: insert, detach, replace, or swap node positions; disconnect a link; trace a link's chain; highlight a link, all links on a port, or all input/output links; copy/paste node size; copy/paste group size (optionally with node layout inside); merge groups; follow bindings for nodes and groups (followers move with their parent). Also: node float (fixed screen or temporary move); nested-group clicks prefer the inner group; controlnet empty mask counts as full; reorder the node right-click menu."
+version = "1.0.16"
 requires-python = ">=3.9"
 dependencies = []
 classifiers = [
