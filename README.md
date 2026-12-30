@@ -19,6 +19,13 @@ Written by AI.
 The English translation was written by AI.
 I made this plugin only because I didn't want to use a pile of keyboard shortcuts.
 
+- 1.0.16:
+  - Added group width & height copy/paste (group only or with node layout)
+  - Added node position swapping
+  - Added link-chain tracing
+  - Added "Merge groups"
+  - Added follow bindings for nodes and groups
+  - Added node float: fixed screen / temporary move
 - 1.0.15: Added "Node right-click menu order" option in Settings
 - 1.0.14: Fixed not being able to select the inner group when groups partially overlap
 - 1.0.13: Bug fixes

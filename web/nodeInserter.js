@@ -3,7 +3,7 @@
 import { app } from "../../scripts/app.js";
 
 const EXT_NAME = "ComfyUI.NodeInserter";
-const VERSION = "1.3.0";
+const VERSION = "1.3.1";
 const LOG = "[NodeInserter]";
 
 
@@ -4179,8 +4179,8 @@ let newMenuApiUsed = false;
 
 
 const MENU_I18N = {
-  zh: { insert: "插入到连线", sep: "从连线中分离", cut: "断开连线", mark: "高亮这条线", unmark: "取消高亮", clear: "清除全部高亮", markPort: "高亮这个端口的所有连线", unmarkPort: "取消这个端口的所有高亮", markAllIn: "高亮所有输入端连线", unmarkAllIn: "取消所有输入端高亮", markAllOut: "高亮所有输出端连线", unmarkAllOut: "取消所有输出端高亮" },
-  en: { insert: "Insert into link", sep: "Detach from link", cut: "Disconnect link", mark: "Highlight this link", unmark: "Remove highlight", clear: "Clear all highlights", markPort: "Highlight all links on this port", unmarkPort: "Remove highlight from this port's links", markAllIn: "Highlight all input links", unmarkAllIn: "Remove highlight from all input links", markAllOut: "Highlight all output links", unmarkAllOut: "Remove highlight from all output links" },
+  zh: { insert: "插入到连线", sep: "从连线中分离", cut: "断开连线", mark: "高亮这条线", unmark: "取消高亮", clear: "清除全部高亮", markPort: "高亮这个端口的所有连线", unmarkPort: "取消这个端口的所有高亮", markAllIn: "高亮所有输入端连线", unmarkAllIn: "取消所有输入端高亮", markAllOut: "高亮所有输出端连线", unmarkAllOut: "取消所有输出端高亮", chainTrace: "追踪这条线", chainUntrace: "取消追踪", chainClear: "清除追踪链路" },
+  en: { insert: "Insert into link", sep: "Detach from link", cut: "Disconnect link", mark: "Highlight this link", unmark: "Remove highlight", clear: "Clear all highlights", markPort: "Highlight all links on this port", unmarkPort: "Remove highlight from this port's links", markAllIn: "Highlight all input links", unmarkAllIn: "Remove highlight from all input links", markAllOut: "Highlight all output links", unmarkAllOut: "Remove highlight from all output links", chainTrace: "Trace this link's chain", chainUntrace: "Remove from traced chain", chainClear: "Clear traced chain" },
 };
 
 function menuLang() {
@@ -4229,6 +4229,18 @@ function unmarkText() {
 
 function clearMarkText() {
   return MENU_I18N[menuLang()].clear;
+}
+
+function chainTraceText() {
+  return MENU_I18N[menuLang()].chainTrace;
+}
+
+function chainUntraceText() {
+  return MENU_I18N[menuLang()].chainUntrace;
+}
+
+function chainClearText() {
+  return MENU_I18N[menuLang()].chainClear;
 }
 
 function markPortText(n) {
@@ -4936,6 +4948,170 @@ let markSeq = 0;
 let markProbe = null;
 let warnedMarkDraw = false;
 
+const chainLinks = new Set();
+let chainScopeKey = "";
+
+let chainDashInterval = null;
+let chainDashPhase = 0;
+
+function startChainDashLoop() {
+  if (chainDashInterval) return;
+  chainDashInterval = setInterval(() => {
+    if (!chainLinks.size) {
+      clearInterval(chainDashInterval);
+      chainDashInterval = null;
+      return;
+    }
+    chainDashPhase = (chainDashPhase + 1.1) % 10000;
+    app.canvas?.setDirty?.(true, true);
+  }, 50);
+}
+
+function clearChain() {
+    const n = chainLinks.size;
+    chainLinks.clear();
+    chainScopeKey = "";
+  app.canvas?.setDirty?.(true, true);
+  if (n > 0) toast("success", `已清除 ${n} 条追踪链路`, null, 2200);
+  return n;
+}
+
+function chainScopeOf(graph) {
+    const sc = graphScopeOfGraph(graph);
+    return `${sc.rootId}\u0001${sc.graphId}`;
+}
+
+function isLinkChained(link, graph) {
+    if (!link) return false;
+    try {
+        const g = graph ?? app.canvas?.graph ?? app.graph;
+        if (chainScopeOf(g) !== chainScopeKey) return false;
+    } catch (err) {
+        void 0;
+    }
+    return chainLinks.has(link.id);
+}
+
+function chainTypeMatches(a, b) {
+    return compatible(a ?? "*", b ?? "*");
+}
+
+function linkTraceType(graph, link) {
+    if (!link) return "*";
+    const raw = String(link.type ?? "");
+    if (raw && raw !== "*") return raw;
+    for (const end of [
+        [link.origin_id, link.origin_slot, false],
+        [link.target_id, link.target_slot, true],
+    ]) {
+        try {
+            const node = graph?.getNodeById?.(end[0]);
+            const slot = end[2] ? node?.inputs?.[end[1]] : node?.outputs?.[end[1]];
+            const type = String(slot?.type ?? "");
+            if (type && type !== "*") return type;
+        } catch (err) {
+            void 0;
+        }
+    }
+    return raw || "*";
+}
+
+function chainLaneKey(slot) {
+    if (!slot) return "";
+    const names = [slot.name, slot.localized_name, slot.label].filter((x) => typeof x === "string" && x.trim());
+    if (!names.length) return "";
+    for (const n of names) {
+        const t = n.toLowerCase();
+        if (/(^|[^a-z])(positive|pos)([^a-z]|$)/.test(t) || t.includes("正面") || t.includes("正向")) return "positive";
+        if (/(^|[^a-z])(negative|neg)([^a-z]|$)/.test(t) || t.includes("负面") || t.includes("反向")) return "negative";
+    }
+    let s = names[0].toLowerCase().trim();
+    s = s.replace(/^(upstream|downstream|prev|next)_/, "");
+    s = s.replace(/_/g, " ").trim();
+    return s;
+}
+
+function computeChainFrom(graph, startLink) {
+    if (!graph || !startLink) return [];
+    const byId = new Map();
+    try {
+        if (graph.links && typeof graph.links.values === "function") {
+            for (const link of graph.links.values()) {
+                if (!link) continue;
+                if (link.id === undefined || link.id === null) continue;
+                byId.set(link.id, link);
+            }
+        }
+    } catch (err) {
+        void 0;
+    }
+    if (!byId.has(startLink.id)) byId.set(startLink.id, startLink);
+    const readLink = (id) => {
+        const cached = byId.get(id);
+        if (cached) return cached;
+        const found = getLink(graph, id);
+        if (found) byId.set(id, found);
+        return found;
+    };
+    const selected = new Set([startLink.id]);
+    const type = linkTraceType(graph, startLink);
+    const walk = (up) => {
+        const seen = new Set([startLink.id]);
+        const queue = [startLink];
+        while (queue.length) {
+            const current = queue.shift();
+            const node = graph?.getNodeById?.(up ? current.origin_id : current.target_id);
+            if (!node) continue;
+            const anchorSlot = up
+                ? node.outputs?.[current.origin_slot]
+                : node.inputs?.[current.target_slot];
+            const lane = chainLaneKey(anchorSlot);
+            const slots = (up ? node.inputs : node.outputs) || [];
+            const found = [];
+            for (let i = 0; i < slots.length; i++) {
+                for (const id of linkIdsOfSlot(node, up, i)) {
+                    if (id === null || id === undefined || seen.has(id)) continue;
+                    const candidate = readLink(id);
+                    if (!candidate) continue;
+                    const candidateType = linkTraceType(graph, candidate);
+                    if (!chainTypeMatches(type, candidateType)) continue;
+                    if (up && String(candidate.target_id) !== String(node.id)) continue;
+                    if (!up && String(candidate.origin_id) !== String(node.id)) continue;
+                    found.push({ id, candidate, lane: chainLaneKey(slots[i]) });
+                }
+            }
+            let picked = found;
+            if (lane) {
+                const same = found.filter((x) => x.lane === lane);
+                if (same.length) picked = same;
+            }
+            for (const { id, candidate } of picked) {
+                if (seen.has(id)) continue;
+                seen.add(id);
+                selected.add(id);
+                queue.push(candidate);
+            }
+        }
+    };
+    walk(true);
+    walk(false);
+    return [...selected];
+}
+
+function setChainFrom(graph, startLink) {
+    const ids = computeChainFrom(graph, startLink);
+    chainLinks.clear();
+    for (const id of ids) chainLinks.add(id);
+    try {
+        chainScopeKey = chainScopeOf(graph);
+    } catch (err) {
+        chainScopeKey = "";
+    }
+    app.canvas?.setDirty?.(true, true);
+    if (ids.length) startChainDashLoop();
+    return ids.length;
+}
+
 function graphScopeOfGraph(graph) {
   const root = graph?.rootGraph ?? graph;
   return {
@@ -5541,6 +5717,46 @@ function drawMarkLayer(canvas, ctx) {
   }
 }
 
+const CHAIN_COLOR = "#FF8A1E";
+
+function drawChainLayer(canvas, ctx) {
+  const graph = canvas?.graph;
+  if (!graph || !ctx || !chainLinks.size) return;
+  if (chainScopeOf(graph) !== chainScopeKey) return;
+  const scale = markScaleOf(canvas);
+  ctx.save();
+  try {
+    applyMarkTransform(canvas, ctx);
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    for (const linkId of chainLinks) {
+      const link = getLink(graph, linkId);
+      if (!link) continue;
+      strokeMarkBand(canvas, ctx, graph, link, scale, 1, CHAIN_COLOR);
+      const curve = markCurveOf(canvas, graph, link) || null;
+      const pts = curve ? null : markPolylineOf(graph, link);
+      ctx.beginPath();
+      if (curve) {
+        ctx.moveTo(curve[0][0], curve[0][1]);
+        ctx.bezierCurveTo(curve[1][0], curve[1][1], curve[2][0], curve[2][1], curve[3][0], curve[3][1]);
+      } else if (pts && pts.length >= 2) {
+        ctx.moveTo(pts[0][0], pts[0][1]);
+        for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+      } else {
+        continue;
+      }
+      ctx.strokeStyle = "rgba(255,255,255,0.85)";
+      ctx.lineWidth = 2.2 / scale;
+      ctx.setLineDash([10 / scale, 8 / scale]);
+      ctx.lineDashOffset = -chainDashPhase;
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  } finally {
+    ctx.restore();
+  }
+}
+
 function drawMarkChips(canvas, ctx) {
   const graph = canvas?.graph;
   if (!graph || !ctx) return;
@@ -5602,6 +5818,7 @@ function patchMarkRender() {
     const ret = withTrace(this, () => withHiddenPreviewLinks(this.graph, () => origBack.apply(this, arguments)));
     try {
       if (!this.graph?.config?.links_ontop) drawMarkLayer(this, this.bgctx);
+      if (!this.graph?.config?.links_ontop) drawChainLayer(this, this.bgctx);
     } catch (err) {
       warnMarkDraw(err);
     }
@@ -5617,6 +5834,7 @@ function patchMarkRender() {
       const ret = withTrace(this, () => withHiddenPreviewLinks(this.graph, () => origFront.apply(this, arguments)));
       try {
         if (this.graph?.config?.links_ontop) drawMarkLayer(this, this.ctx);
+        if (this.graph?.config?.links_ontop) drawChainLayer(this, this.ctx);
         drawMarkChips(this, this.ctx);
         drawPreviewGhosts(this, this.ctx);
       } catch (err) {
@@ -5680,6 +5898,17 @@ function buildMarkItem(graph, link) {
   };
 }
 
+function buildChainItem(graph, link) {
+  const on = isLinkChained(link, graph);
+  return {
+    content: `\u26d3\ufe0f ${on ? chainUntraceText() : chainTraceText()}`,
+    callback: () => {
+      if (on) clearChain();
+      else setChainFrom(graph, link);
+    },
+  };
+}
+
 let warnedLinkMenu = false;
 let linkMenuHookInstalled = false;
 let linkMenuCtx = null;
@@ -5715,7 +5944,7 @@ async function installLinkMenuHook() {
         const link = ctx.link;
         if (graph && link && getLink(graph, link.id) === link) {
           const seen = new Set();
-          const extra = [buildCutItem(graph, link), buildMarkItem(graph, link)];
+          const extra = [buildCutItem(graph, link), buildMarkItem(graph, link), buildChainItem(graph, link)];
           for (const v of values) {
             if (v && typeof v === "object" && typeof v.content === "string") seen.add(v.content);
             if (typeof v === "string") seen.add(v);
@@ -5772,12 +6001,13 @@ function patchLinkMenu() {
 
     const cutItem = buildCutItem(graph, link);
     const markItem = buildMarkItem(graph, link);
+    const chainItem = buildChainItem(graph, link);
     let injected = false;
     class WithCut extends Base {
       constructor(values, options) {
         if (!injected && Array.isArray(values)) {
           injected = true;
-          values = [cutItem, markItem, null, ...values];
+          values = [cutItem, markItem, chainItem, null, ...values];
         }
         super(values, options);
       }
@@ -5907,6 +6137,12 @@ app.registerExtension({
       items.push({
         content: `🧹 ${clearMarkText()}（${n}）`,
         callback: () => clearMarks(),
+      });
+    }
+    if (chainLinks.size > 0) {
+      items.push({
+        content: `⛓️ ${chainClearText()}（${chainLinks.size}）`,
+        callback: () => clearChain(),
       });
     }
     return items;

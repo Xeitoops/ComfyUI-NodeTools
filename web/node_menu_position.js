@@ -13,7 +13,7 @@ const POS_BOTTOM = "bottom";
 const POS_CUSTOM = "custom";
 const DEFAULT_MODE = POS_AFTER_INFO;
 
-const OUR_TEXT_RE = /^(插入到连线|从连线中分离|高亮所有(输入|输出)端连线|取消所有(输入|输出)端高亮|替换节点|复制节点宽高|粘贴节点宽高|Insert into link|Detach from link|Highlight all (input|output) links|Remove highlight from all (input|output) links|Replace node|Copy node size|Paste node size)/;
+const OUR_TEXT_RE = /^(交换节点位置|Swap node positions|插入到连线|从连线中分离|高亮所有(输入|输出)端连线|取消所有(输入|输出)端高亮|替换节点|复制节点宽高|粘贴节点宽高|悬浮节点|取消悬浮|临时移动节点|此项跟随|让其他项跟随此项|查看跟随关系|Insert into link|Detach from link|Highlight all (input|output) links|Remove highlight from all (input|output) links|Replace node|Copy node size|Paste node size|Float node|Unfloat|Temp move node|Follow parent|Make others follow this|View follow links)/;
 const INFO_RE = /^(节点信息|Node Info)$/i;
 const VALID_MODES = new Set([POS_TOP, POS_AFTER_INFO, POS_BOTTOM, POS_CUSTOM]);
 const PREVIEW_HOSTS = new Set();
@@ -105,12 +105,17 @@ function isOurs(it) {
 
 function rankOf(it) {
   const text = labelOf(it).replace(/^[^\p{L}\p{N}]+/u, "");
+  if (/^(交换节点位置|Swap node positions)/i.test(text)) return /多选|multiple/i.test(text) ? 6 : 5;
   if (/^(插入到连线|Insert into link)/i.test(text)) return 10;
   if (/^(从连线中分离|Detach from link)/i.test(text)) return 20;
   if (/^(替换节点|Replace node)/i.test(text)) return 30;
   if (/^(高亮所有(输入|输出)端连线|取消所有(输入|输出)端高亮|Highlight all (input|output) links|Remove highlight from all (input|output) links)/i.test(text)) return 40;
   if (/^(复制节点宽高|Copy node size)/i.test(text)) return /点击|\(click\)/i.test(text) ? 60 : 50;
   if (/^(粘贴节点宽高|Paste node size)/i.test(text)) return 70;
+  if (/^(悬浮节点|取消悬浮|临时移动节点|Float node|Unfloat|Temp move node)/i.test(text)) return 80;
+  if (/^(此项跟随|Follow parent)/i.test(text)) return 86;
+  if (/^(让其他项跟随此项|Make others follow this)/i.test(text)) return 87;
+  if (/^(查看跟随关系|View follow links)/i.test(text)) return 88;
   return 99;
 }
 

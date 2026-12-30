@@ -121,7 +121,7 @@ let memoryClipboard = null;
 
 function loadClipboard() {
   try {
-    const raw = globalThis.localStorage?.getItem(STORE_KEY);
+    const raw = globalThis.sessionStorage?.getItem(STORE_KEY);
     if (raw) {
       const v = JSON.parse(raw);
       if (v && Number.isFinite(Number(v.w)) && Number.isFinite(Number(v.h)) && v.w > 0 && v.h > 0) {
@@ -138,7 +138,7 @@ function loadClipboard() {
 function saveClipboard(size) {
   memoryClipboard = { w: Math.round(size.w), h: Math.round(size.h) };
   try {
-    globalThis.localStorage?.setItem(STORE_KEY, JSON.stringify(memoryClipboard));
+    globalThis.sessionStorage?.setItem(STORE_KEY, JSON.stringify(memoryClipboard));
   } catch (err) {
   }
 }
@@ -455,7 +455,7 @@ function buildItems(contextNode) {
       armPick(s, []);
     },
   };
-  return [copyItem, pasteItem, pickItem];
+  return [copyItem, pickItem, pasteItem];
 }
 
 function patchLegacyMenu() {
